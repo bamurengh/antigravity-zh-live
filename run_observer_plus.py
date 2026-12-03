@@ -35,12 +35,12 @@ sys.path.insert(0, str(Path(__file__).parent.resolve()))
 from doctor import MiniWS, DEVTOOLS_PORT_FILE, DICT_FILE  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-APP_VERSION = "0.3.3"
+APP_VERSION = "0.3.6"
 POLL_INTERVAL = 6.0
 ACTIVE_POLL_INTERVAL = 0.8
 IDLE_POLL_INTERVAL = 2.4
 DEEP_IDLE_POLL_INTERVAL = 4.0
-PAGES_REFRESH_INTERVAL = 10.0
+PAGES_REFRESH_INTERVAL = 6.0
 BRAIN_DIR = Path.home() / ".gemini" / "antigravity" / "brain"
 MAX_CACHE_CONVS = 64
 MAX_LOG_BYTES = 2 * 1024 * 1024

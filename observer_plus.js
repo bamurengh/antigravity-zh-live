@@ -92,7 +92,7 @@
   try { window.__agy_dict = dict; } catch (e) {}
 
   // ====== 常量 ======
-  var ENGINE_VERSION = '0.3.3';          // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
+  var ENGINE_VERSION = '0.3.6';          // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
   var DICT_SIG = '%%DICT_SIG%%';         // 词典签名：词典热重载时变更，供注入器判断热替换
   var INIT_ZH = '%%INIT_ZH%%' !== 'false';
   var INIT_HUD = '%%INIT_HUD%%' !== 'false';
@@ -285,10 +285,13 @@
     [/^(\d+) files? changed$/, function(m) { return '更改了 ' + m[1] + ' 个文件'; }],
     // 思考/工作时间（精确单位优先于泛化格式）
     [/^Thought for (\d+)s$/, function(m) { return '思考了 ' + m[1] + ' 秒'; }],
+    [/^Thinking for (\d+)s$/, function(m) { return '正在思考 ' + m[1] + ' 秒'; }],
     [/^Worked for (\d+)s$/, function(m) { return '工作了 ' + m[1] + ' 秒'; }],
     [/^Worked for (\d+)m$/, function(m) { return '工作了 ' + m[1] + ' 分钟'; }],
     [/^Thought for (\d+)m$/, function(m) { return '思考了 ' + m[1] + ' 分钟'; }],
+    [/^Thinking for (\d+)m$/, function(m) { return '正在思考 ' + m[1] + ' 分钟'; }],
     [/^Thought for (\d+[hms]?\d*[ms]?)$/, function(m) { return '思考了 ' + m[1]; }],
+    [/^Thinking for (\d+[hms]?\d*[ms]?)$/, function(m) { return '正在思考 ' + m[1]; }],
     [/^Worked for (\d+[hms]?\d*[ms]?)$/, function(m) { return '工作了 ' + m[1]; }],
     // 命令运行数
     [/^Ran (\d+) commands?$/, function(m) { return '运行了 ' + m[1] + ' 条命令'; }],
@@ -297,11 +300,13 @@
     [/^Explored (\d+) files?$/, function(m) { return '浏览了 ' + m[1] + ' 个文件'; }],
     // Show N breakdowns / more
     [/^Show (\d+) breakdowns?$/, function(m) { return '显示 ' + m[1] + ' 项明细'; }],
+    [/^Show (\d+) earlier steps?$/, function(m) { return '显示更早的 ' + m[1] + ' 个步骤'; }],
     [/^Show (\d+) more$/, function(m) { return '显示更多 ' + m[1] + ' 项'; }],
     [/^See (\d+) more plugins?$/, function(m) { return '查看更多 ' + m[1] + ' 个插件'; }],
     [/^See (\d+) more$/, function(m) { return '查看更多 ' + m[1] + ' 项'; }],
     [/^Filter skills and rules: (.+)$/, function(m) { return '筛选技能与规则：' + lookupWord(m[1]); }],
     [/^More actions for (.+)$/, function(m) { return m[1] + ' 的更多操作'; }],
+    [/^More options for (.+)$/, function(m) { return m[1] + ' 的更多选项'; }],
     [/^Details for (.+)$/, function(m) { return m[1] + ' 详情'; }],
     [/^Global: Installed in (.+)$/, function(m) { return '全局：安装于 ' + m[1]; }],
     // N tools enabled
@@ -310,6 +315,12 @@
     [/^See all \((\d+)\)$/, function(m) { return '查看全部 (' + m[1] + ')'; }],
     // 配额重置与剩余百分比（用量面板）
     [/^Individual quota reached\. .+ Resets in (.+)\.$/, function(m) { return '个人配额已用尽。请升级订阅以提高额度。将在 ' + translateDuration(m[1]) + ' 后重置。'; }],
+    [/^Your quota for (.+) has been reached\.$/, function(m) { return '你的 ' + m[1] + ' 配额已用尽。'; }],
+    [/^Your quota for (.+) resets (.+)\.$/, function(m) { return '你的 ' + m[1] + ' 配额将在 ' + translateDuration(m[2]) + ' 后重置。'; }],
+    [/^Your plan: (.+) · Trial$/, function(m) { return '你的套餐：' + m[1] + ' · 试用版'; }],
+    [/^Your plan: (.+)$/, function(m) { return '你的套餐：' + m[1]; }],
+    [/^Available AI credits: (.+)$/, function(m) { return '可用 AI 额度：' + m[1]; }],
+    [/^Available on paid (.+) plans?\. Not included with your current plan\.$/, function(m) { return '仅限付费 ' + m[1] + ' 套餐使用，当前套餐未包含。'; }],
     [/^Resets in (.+)$/, function(m) { return translateDuration(m[1]) + '后重置'; }],
     [/^(\d+(?:\.\d+)?)% left$/, function(m) { return '剩余 ' + m[1] + '%'; }],
     // Media (date)
@@ -323,31 +334,99 @@
     [/^Plan, (\d+) of (\d+) steps done$/, function(m) { return '计划，已完成 ' + m[1] + '/' + m[2] + ' 步'; }],
     [/^(\d+) of (\d+) steps done$/, function(m) { return '已完成 ' + m[1] + '/' + m[2] + ' 步'; }],
     [/^(\d+)\/(\d+) steps$/, function(m) { return m[1] + '/' + m[2] + ' 步'; }],
+    [/^Turn (\d+) of (\d+)$/, function(m) { return '第 ' + m[1] + ' / ' + m[2] + ' 轮'; }],
     [/^No more older messages, showing (\d+) of (\d+)$/, function(m) { return '没有更早的消息了，已显示 ' + m[1] + '/' + m[2]; }],
     // 2.34+ 选择器、设置页计数、快捷键 aria-label 与欢迎语
     [/^Welcome back, (.+)\. Where should we pick up\?$/, function(m) { return '欢迎回来，' + m[1] + '。我们从哪里继续？'; }],
+    [/^Welcome to (.+)!$/, function(m) { return '欢迎使用 ' + m[1] + '！'; }],
+    [/^Hello, (.+)!$/, function(m) { return '你好，' + m[1] + '！'; }],
+    [/^Hey (.+)!$/, function(m) { return '你好，' + m[1] + '！'; }],
     [/^Send feedback as (.+)$/, function(m) { return '以 ' + m[1] + ' 身份发送反馈'; }],
     [/^(\d+) active conversations?$/, function(m) { return m[1] + ' 个活跃对话'; }],
     [/^(\d+) archived conversations?$/, function(m) { return m[1] + ' 个已归档对话'; }],
     [/^(\d+) comments?$/, function(m) { return m[1] + ' 条评论'; }],
+    [/^Comment \((\d+)\)$/, function(m) { return '批注 (' + m[1] + ')'; }],
     [/^(\d+) hidden hosts?$/, function(m) { return m[1] + ' 个隐藏主机'; }],
     [/^(\d+) MCP servers? failed to start$/, function(m) { return m[1] + ' 个 MCP 服务器启动失败'; }],
     [/^Add shortcut for (.+)$/, function(m) { return '为「' + lookupWord(m[1]) + '」添加快捷键'; }],
     [/^Remove shortcut (.+) for (.+)$/, function(m) { return '移除「' + lookupWord(m[2]) + '」的快捷键 ' + m[1]; }],
     [/^Shortcut (.+) for (.+)$/, function(m) { return '「' + lookupWord(m[2]) + '」的快捷键 ' + m[1]; }],
     [/^Agent permissions preset selector, current: (.+)$/, function(m) { return '智能体权限预设选择器，当前：' + lookupWord(m[1]); }],
+    [/^Agent permissions preset: ([^,]+), (.+)$/, function(m) { return '智能体权限预设：' + lookupWord(m[1]) + '，' + lookupWord(m[2]); }],
     [/^Select model, current: (.+)$/, function(m) { return '选择模型，当前：' + m[1]; }],
     [/^Select project, current: (.+)$/, function(m) { return '选择项目，当前：' + lookupWord(m[1]); }],
     [/^Where the agent runs, current: (.+)$/, function(m) { return '智能体运行位置，当前：' + lookupWord(m[1]); }],
+    [/^Branch, current: (.+)$/, function(m) { return '分支，当前：' + m[1]; }],
     [/^Conversation: (.+)$/, function(m) { return '对话：' + m[1]; }],
     [/^Project: (.+)$/, function(m) { return '项目：' + m[1]; }],
     [/^(\d+) Drafts?$/, function(m) { return m[1] + ' 份草稿'; }],
     [/^Resume (\d+) comment drafts?$/, function(m) { return '继续编辑 ' + m[1] + ' 条评论草稿'; }],
     [/^Start Best-of-(\d+)$/, function(m) { return '开始 Best-of-' + m[1]; }],
+    [/^Compare responses from (\d+) models side-by-side to find the best result\.$/, function(m) { return '并排对比 ' + m[1] + ' 个模型的回复，选出最佳结果。'; }],
+    // 2.37+ 工具执行状态、对话/分组/市场动态文案
+    [/^Waiting for command completion \(up to (\d+) seconds?\)$/, function(m) { return '等待命令执行完成（最多 ' + m[1] + ' 秒）'; }],
+    [/^Model unavailable, retrying in (\d+)s(.*)$/, function(m) { return '模型暂不可用，' + m[1] + ' 秒后重试' + m[2]; }],
+    [/^Model unavailable, retrying(.*)$/, function(m) { return '模型暂不可用，正在重试' + m[1]; }],
+    [/^Retrying transcription \(attempt (\d+)\)…$/, function(m) { return '正在重试转录（第 ' + m[1] + ' 次）…'; }],
+    [/^Retrying transcription \(attempt (\d+)\)\.\.\.$/, function(m) { return '正在重试转录（第 ' + m[1] + ' 次）…'; }],
+    [/^Requesting permission to (.+)$/, function(m) { return '请求权限：' + m[1]; }],
+    [/^Wants to run: (.+)$/, function(m) { return '请求运行：' + m[1]; }],
+    [/^Typing '(.+)' in Browser$/, function(m) { return "正在浏览器中输入 '" + m[1] + "'"; }],
+    [/^Typed '(.+)' in Browser$/, function(m) { return "已在浏览器中输入 '" + m[1] + "'"; }],
+    [/^Generating with (.+) \ud83c\udf4c$/, function(m) { return '正在使用 ' + m[1] + ' 生成 🍌'; }],
+    [/^Generated with (.+) \ud83c\udf4c$/, function(m) { return '已使用 ' + m[1] + ' 生成 🍌'; }],
+    [/^Generate with (.+) \ud83c\udf4c$/, function(m) { return '使用 ' + m[1] + ' 生成 🍌'; }],
+    [/^Used MCP tool: (.+)$/, function(m) { return '已使用 MCP 工具：' + m[1]; }],
+    [/^Used tool: (.+)$/, function(m) { return '已使用工具：' + m[1]; }],
+    [/^Ran command: `(.+)`$/, function(m) { return '已运行命令：`' + m[1] + '`'; }],
+    [/^Editing ([^\n]+)$/, function(m) { return '正在编辑 ' + m[1]; }],
+    [/^Reading ([^\n]+)$/, function(m) { return '正在读取 ' + m[1]; }],
+    [/^Listing ([^\n]+)$/, function(m) { return '正在列出 ' + m[1]; }],
+    [/^Explored ([^\n]+)$/, function(m) { return '已探索 ' + m[1]; }],
+    [/^Task "([^"]+)"$/, function(m) { return '任务「' + m[1] + '」'; }],
+    [/^Creating (.+)…$/, function(m) { return '正在创建 ' + m[1] + '…'; }],
+    [/^Creating (.+)\.\.\.$/, function(m) { return '正在创建 ' + m[1] + '…'; }],
+    [/^Move to Group: (.+)$/, function(m) { return '移动到分组：' + m[1]; }],
+    [/^Move to (.+)$/, function(m) { return '移动到 ' + m[1]; }],
+    [/^Remove from (.+)$/, function(m) { return '从 ' + m[1] + ' 移除'; }],
+    [/^Forked from (.+)$/, function(m) { return '分叉自 ' + m[1]; }],
+    [/^Pin Entire (.+)$/, function(m) { return '置顶整个 ' + lookupWord(m[1]); }],
+    [/^Search for "(.+)" in the Marketplace$/, function(m) { return '在插件市场中搜索「' + m[1] + '」'; }],
+    [/^No plugins found for "(.+)"\.$/, function(m) { return '未找到与「' + m[1] + '」相关的插件。'; }],
+    [/^No apps found for "(.+)"\.$/, function(m) { return '未找到与「' + m[1] + '」相关的应用。'; }],
+    [/^No MCP servers found for "(.+)"$/, function(m) { return '未找到与「' + m[1] + '」相关的 MCP 服务器'; }],
+    [/^No connectors match [“"](.+)[”"]$/, function(m) { return '没有匹配「' + m[1] + '」的连接器'; }],
+    [/^Plugins in (.+)$/, function(m) { return lookupWord(m[1]) + ' 中的插件'; }],
+    [/^See more in (.+)$/, function(m) { return '在「' + lookupWord(m[1]) + '」中查看更多'; }],
+    [/^See less in (.+)$/, function(m) { return '在「' + lookupWord(m[1]) + '」中收起'; }],
+    [/^Adding (.+)$/, function(m) { return '正在添加 ' + m[1]; }],
+    [/^Add & apply (.+)$/, function(m) { return '添加并应用 ' + m[1]; }],
+    [/^Enabling (.+)$/, function(m) { return '正在启用 ' + m[1]; }],
+    [/^Enable & apply (.+)$/, function(m) { return '启用并应用 ' + m[1]; }],
+    [/^Applied (.+)$/, function(m) { return '已应用 ' + m[1]; }],
+    [/^Unfold lines (\d+)-(\d+)$/, function(m) { return '展开第 ' + m[1] + '-' + m[2] + ' 行'; }],
+    [/^Fold lines (\d+)-(\d+)$/, function(m) { return '折叠第 ' + m[1] + '-' + m[2] + ' 行'; }],
+    [/^Showing first (\d+) references$/, function(m) { return '显示前 ' + m[1] + ' 个引用'; }],
+    [/^Showing latest (\d+) browser steps$/, function(m) { return '显示最近 ' + m[1] + ' 个浏览器步骤'; }],
+    [/^Turn: (\d+)\/(\d+)$/, function(m) { return '本轮：' + m[1] + '/' + m[2]; }],
+    [/^Tot: (\d+)\/(\d+)$/, function(m) { return '总计：' + m[1] + '/' + m[2]; }],
+    [/^Cost summary: (.+)$/, function(m) { return '费用摘要：' + m[1]; }],
+    [/^Minimum length is (\d+)$/, function(m) { return '最小长度为 ' + m[1]; }],
+    [/^Maximum length is (\d+)$/, function(m) { return '最大长度为 ' + m[1]; }],
+    [/^Minimum value is (\d+)$/, function(m) { return '最小值为 ' + m[1]; }],
+    [/^Maximum value is (\d+)$/, function(m) { return '最大值为 ' + m[1]; }],
+    [/^Select at least (\d+) items?$/, function(m) { return '请至少选择 ' + m[1] + ' 项'; }],
+    [/^Select at most (\d+) items?$/, function(m) { return '最多只能选择 ' + m[1] + ' 项'; }],
+    [/^Failed to save settings: (.+)$/, function(m) { return '保存设置失败：' + m[1]; }],
+    [/^Failed to save project settings: (.+)$/, function(m) { return '保存项目设置失败：' + m[1]; }],
+    [/^Failed to load instances: (.+)$/, function(m) { return '加载实例失败：' + m[1]; }],
+    [/^Account this MCP server uses: (.+)$/, function(m) { return '此 MCP 服务器使用的账号：' + m[1]; }],
+    [/^This ([^\s]+) overrides your global permission settings\.$/, function(m) { return '此' + lookupWord(m[1]) + '覆盖了你的全局权限设置。'; }],
     // @ / 菜单里的长描述前缀匹配（避免尾部变化导致失配）
     [/^Install or enable the Google Drive plugin in Customizations to search files with @drive:/, function() { return '在自定义中安装或启用 Google Drive 插件，即可通过 @drive: 搜索文件或粘贴链接。'; }],
     [/^\(Preview & Quota Heavy\) Run a swarm: several agents working in parallel on one task/, function() { return '（预览版·较耗配额）启动蜂群协作：多个智能体在各自工作区中并行处理同一任务。'; }],
     [/^Run a swarm: several agents working in parallel on one task/, function() { return '启动蜂群协作：多个智能体在各自工作区中并行处理同一任务。'; }],
+    [/^Interactive guide to design and create a scheduled background automation\./, function() { return '交互式引导设计并创建后台定时自动化任务。'; }],
     // 相对时间（精确单位优先）
     [/^(\d+)s ago$/, function(m) { return m[1] + '秒前'; }],
     [/^(\d+)m ago$/, function(m) { return m[1] + '分钟前'; }],
@@ -460,9 +539,19 @@
     }
     if (textNodes.length < 2) return false;
     var combined = '';
-    for (var j = 0; j < textNodes.length; j++) combined += (textNodes[j].textContent || '');
+    var origList = [];
+    for (var j = 0; j < textNodes.length; j++) {
+      var tn0 = textNodes[j];
+      var curPart = tn0.textContent || '';
+      // 若其中个别文本节点先前已被单独翻成中文，拼接前还原其首次登记的英文原文，避免中英混杂失配
+      if (textOrigin && textOrigin.get(tn0) === curPart && textOrigins && textOrigins.has(tn0)) {
+        curPart = textOrigins.get(tn0);
+      }
+      origList.push(curPart);
+      combined += curPart;
+    }
     var trimmed = combined.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!trimmed || trimmed.length > 140 || !/[A-Za-z]{2,}/.test(trimmed)) return false;
+    if (!trimmed || trimmed.length > 180 || !/[A-Za-z]{2,}/.test(trimmed)) return false;
 
     var res = null;
     if (Object.prototype.hasOwnProperty.call(dict, trimmed)) res = dict[trimmed];
@@ -472,7 +561,7 @@
     if (res === null || res === trimmed) return false;
     for (var k = 0; k < textNodes.length; k++) {
       var tn = textNodes[k];
-      if (textOrigins && !textOrigins.has(tn)) textOrigins.set(tn, tn.textContent || '');
+      if (textOrigins && !textOrigins.has(tn)) textOrigins.set(tn, origList[k]);
       tn.textContent = (k === 0) ? res : '';
       if (textOrigin) textOrigin.set(tn, tn.textContent);
       if (textSeen) textSeen.add(tn);
@@ -551,34 +640,47 @@
   // ====== 元素属性 ======
   function processElementAttrs(el) {
     if (!el || el.nodeType !== 1 || !el.getAttribute) return;
-    if (isPrunableElement(el)) return;
-    try {
-      if (el.closest && el.closest(PRUNE_ANCESTOR_SEL)) return;
-    } catch (e) {}
+    // 快路径：绝大多数元素不带可翻译属性，先检测属性值再做 closest() 祖先回溯，避免全页空转
+    var hits = null;
+    var store = attrOrigin ? attrOrigin.get(el) : null;
     for (var i = 0; i < TR_ATTRS.length; i++) {
       var name = TR_ATTRS[i];
       var val = el.getAttribute(name);
       if (!val) continue;
       var trimmed = val.trim();
       if (trimmed.length < 2) continue;
-
-      var store = attrOrigin ? attrOrigin.get(el) : null;
-      if (store && store[name] === trimmed) continue;   // 我方写入 → 跳过（防死循环）
-
-      var next = tryTranslate(val);
+      if (store && store[name] === trimmed) continue;   // 我方写入或已缓存未命中 → 跳过
+      if (!hits) hits = [];
+      hits.push([name, val, trimmed]);
+    }
+    if (!hits) return;
+    if (isPrunableElement(el)) return;
+    try {
+      if (el.closest && el.closest(PRUNE_ANCESTOR_SEL)) return;
+    } catch (e) {}
+    for (var j = 0; j < hits.length; j++) {
+      var item = hits[j];
+      var attrName = item[0], rawVal = item[1], trimVal = item[2];
+      var next = tryTranslate(rawVal);
       if (next !== null) next = next.trim();
 
-      if (next === null || next === trimmed) { if (store) store[name] = trimmed; continue; }
+      if (next === null || next === trimVal) {
+        if (attrOrigin) {
+          if (!store) { store = {}; attrOrigin.set(el, store); }
+          store[attrName] = trimVal;
+        }
+        continue;
+      }
       if (attrOrigin) {
         if (!store) { store = {}; attrOrigin.set(el, store); }
-        store[name] = next;
+        store[attrName] = next;
       }
       if (attrOrigins) {
         var am = attrOrigins.get(el);
         if (!am) { am = {}; attrOrigins.set(el, am); }
-        if (!(name in am)) am[name] = val;          // 只记第一次的英文原文
+        if (!(attrName in am)) am[attrName] = rawVal;   // 只记第一次的英文原文
       }
-      el.setAttribute(name, next);
+      el.setAttribute(attrName, next);
       touchedAttr++;
     }
   }
@@ -641,51 +743,111 @@
     }
   }
 
-  // ====== 批量队列：Set 去重 + 空闲分批处理，不阻塞 UI ======
-  var pending = [], pendingSet = (typeof Set === 'function') ? new Set() : null, scheduled = false;
+  // ====== 批量队列：O(1) 游标队列 + 可中断续扫 + rAF 优先调度（绝不丢弃超预算子树）======
+  var pending = [];
+  var pendingHead = 0;
+  var pendingMap = (typeof Map === 'function') ? new Map() : null;
+  var scheduled = false;
+
+  function advancePending(task) {
+    if (pendingMap && task && pendingMap.get(task.node) === task) {
+      pendingMap.delete(task.node);
+    }
+    pendingHead++;
+    if (pendingHead >= pending.length) {
+      pending = [];
+      pendingHead = 0;
+    } else if (pendingHead >= 128 && pendingHead * 2 >= pending.length) {
+      pending = pending.slice(pendingHead);
+      pendingHead = 0;
+    }
+  }
 
   function flush() {
     scheduled = false;
-    var batch = pending;
-    pending = [];
-    if (pendingSet) pendingSet.clear();
+    if (window.__agy_zh_enabled === false) return;
     var deadline = Date.now() + CFG.budgetMs;
-    for (var i = 0; i < batch.length; i++) {
+    while (pendingHead < pending.length) {
       if (window.__agy_zh_enabled === false) return;
-      var node = batch[i];
-      if (!node || (node.isConnected === false)) continue;
-      if (Date.now() > deadline) {
-        for (var r = i; r < batch.length; r++) {
-          if (batch[r] && (!pendingSet || !pendingSet.has(batch[r]))) {
-            pending.push(batch[r]);
-            if (pendingSet) pendingSet.add(batch[r]);
-          }
+      var task = pending[pendingHead];
+      var node = task.node;
+      if (!node || node.isConnected === false) {
+        advancePending(task);
+        continue;
+      }
+      if (node.nodeType === 3) {
+        processTextNode(node);
+        advancePending(task);
+        continue;
+      }
+      if (node.nodeType !== 1 && node.nodeType !== 11) {
+        advancePending(task);
+        continue;
+      }
+      if (node.nodeType === 1) {
+        var skipSub = isPrunableElement(node);
+        if (!skipSub && node.closest) {
+          try { if (node.closest(PRUNE_ANCESTOR_SEL)) skipSub = true; } catch (e) {}
         }
+        if (skipSub) {
+          advancePending(task);
+          continue;
+        }
+      }
+      if (!task.walker) {
+        if (node.nodeType === 1) processElementAttrs(node);
+        task.walker = createPrunedWalker(node);
+        // 开始遍历后立即解除挂载锁，确保后续异步追加到该容器内的子组件可正常入队
+        if (pendingMap && pendingMap.get(node) === task) pendingMap.delete(node);
+      }
+      var n, hitBudget = false;
+      while ((n = task.walker.nextNode())) {
+        if (window.__agy_zh_enabled === false) return;
+        if (n.nodeType === 3) processTextNode(n);
+        else processElementAttrs(n);
+        if ((++task.scanned & 127) === 0 && Date.now() > deadline) {
+          hitBudget = true;
+          break;
+        }
+        if (task.scanned >= CFG.maxScanNodes * 4) break;
+      }
+      if (hitBudget) {
+        // 保留当前 walker 游标在队头，下一帧无缝续扫，彻底消除切面板/开弹窗半截未翻
         schedule();
         syncStats();
         return;
       }
-      walkAndTranslate(node, deadline);
+      advancePending(task);
+      if (Date.now() > deadline && pendingHead < pending.length) {
+        schedule();
+        syncStats();
+        return;
+      }
     }
     syncStats();
   }
   function schedule() {
     if (scheduled) return;
     scheduled = true;
-    if (window.requestIdleCallback) { requestIdleCallback(flush, { timeout: 300 }); return; }
-    if (window.requestAnimationFrame) { requestAnimationFrame(flush); return; }
-    // 兜底：两个调度 API 都不可用时同步处理，避免漏翻译
+    if (!document.hidden && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(flush);
+      return;
+    }
+    if (typeof setTimeout === 'function') {
+      setTimeout(flush, 16);
+      return;
+    }
     flush();
   }
   function enqueue(node) {
     if (!node) return;
-    if (pendingSet) {
-      if (pendingSet.has(node)) return;
-      if (node.parentNode && pendingSet.has(node.parentNode)) return;
-      pendingSet.add(node);
+    if (pendingMap) {
+      if (pendingMap.has(node)) return;
+      if (node.parentNode && pendingMap.has(node.parentNode)) return;
     }
-    if (pending.length > 5000) { walkAndTranslate(node, Date.now() + CFG.budgetMs); return; }
-    pending.push(node);
+    var task = { node: node, walker: null, scanned: 0 };
+    if (pendingMap) pendingMap.set(node, task);
+    pending.push(task);
     schedule();
   }
 
@@ -700,7 +862,7 @@
       dictSize: dictKeys.length,
       textNodesTranslated: touchedText,
       attrsTranslated: touchedAttr,
-      pending: pending.length,
+      pending: pending.length - pendingHead,
       enabled: window.__agy_zh_enabled !== false,
       watchingAttributes: true,
       strict: !CFG.allowPartialPhrases,
@@ -1995,6 +2157,10 @@
   window.__agy_zh_uninstall = function () {
     try { observer.disconnect(); } catch (e) {}
     try { if (rescanTimer) { clearInterval(rescanTimer); rescanTimer = null; } } catch (e) {}
+    try { if (rescanContTimer) { clearTimeout(rescanContTimer); rescanContTimer = null; } } catch (e) {}
+    pending = [];
+    pendingHead = 0;
+    if (pendingMap) pendingMap.clear();
     rescanWalker = null;
     destroyHud();
     return restoreEnglish();
@@ -2002,6 +2168,7 @@
 
   // ====== 启动 ======
   var rescanTimer = null;
+  var rescanContTimer = null;
 
   // 惰性清理已脱离文档的 DOM 引用，避免 SPA 长时间运行累积 Detached DOM
   function pruneDetachedOrigins() {
@@ -2055,7 +2222,13 @@
       }
     }
     if (hitBudget) {
-      domDirty = true;  // 保留 rescanWalker 游标，下轮从中断位置继续
+      domDirty = true;  // 保留 rescanWalker 游标，短间隔续扫完本次兜底遍历
+      if (!rescanContTimer && typeof setTimeout === 'function') {
+        rescanContTimer = setTimeout(function() {
+          rescanContTimer = null;
+          rescan();
+        }, 48);
+      }
     } else {
       rescanWalker = null;
     }

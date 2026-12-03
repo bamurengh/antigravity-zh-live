@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Antigravity 汉化 v0.3.3 — 一键完整卸载脚本
+# Antigravity 汉化 v0.3.6 — 一键完整卸载脚本
 # ==========================================
 # 用法:
 #   bash uninstall.sh               # 完整卸载（默认）

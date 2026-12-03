@@ -1,4 +1,4 @@
-# Antigravity 汉化工具（v0.3.3 · 适配 Antigravity 2.34+）
+# Antigravity 汉化工具（v0.3.6 · 适配 Antigravity 2.37.0）
 
 轻量、安全、非侵入式的 Antigravity 界面实时汉化方案。不修改 Antigravity 任何安装文件，纯本地运行，仅通过本机 `127.0.0.1` CDP 调试接口注入 DOM 翻译脚本。
 
@@ -8,7 +8,7 @@
 
 ## 快速安装（macOS）
 
-> **环境要求**：macOS、Antigravity 2.34+、系统自带 `/usr/bin/python3`（纯标准库实现，**无需安装任何 `pip` 或 `npm` 依赖**）。
+> **环境要求**：macOS、Antigravity 2.34+（当前已适配至 **2.37.0**）、系统自带 `/usr/bin/python3`（纯标准库实现，**无需安装任何 `pip` 或 `npm` 依赖**）。
 
 ### 1. 获取项目代码
 
@@ -38,7 +38,7 @@ bash deploy_to_launchagent.sh
 
 - **非侵入式实时汉化**
   - 不修改 `/Applications/Antigravity.app` 任何二进制或资源文件，升级 Antigravity 无需重新打补丁。
-  - 内置 **1930+ 条**适配 Antigravity 2.34+ 的精选词典，支持空白归一化、大小写兜底、词典分桶快速短语匹配、动态文案匹配及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译。
+  - 内置 **3040+ 条**适配 Antigravity 2.37.0 的精选词典，支持空白归一化、大小写兜底、词典分桶快速短语匹配、动态文案匹配及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译。
   - 严格防误翻与高性能机制：`TreeWalker` 子树剪枝 + 祖先链保护，彻底跳过代码块（含语法高亮子节点）、输入框内容、SVG、路径与 URL；短词启用防拆句保护；单批处理控制在 `12ms` 帧预算内并支持游标续扫与脱离节点自动清理，长会话不卡顿、不泄漏。
 - **内嵌上下文与 Token 速度小组件**
   - 采用 Shadow DOM 样式隔离，无边框、无阴影，原生融入底部工具栏并自动适配亮色 / 暗色主题；支持 4 档窄屏自适应收缩、弹窗渲染去抖防闪烁与下拉菜单稳定锚定，缩放窗口、流式输出或切换模型时不遮挡、不跳位。
@@ -184,7 +184,7 @@ antigravity-zh-live/
 ├── uninstall.sh                    # 一键完整卸载脚本（支持 --keep-dict 保留词典备份）
 ├── run_observer_plus.py            # 后台注入守护进程（持久 WS、单会话增量解析、休眠自愈、日志自动轮转）
 ├── observer_plus.js                # DOM 翻译引擎与 Shadow DOM 上下文/Token 小组件
-├── dict.json                       # 汉化词典（适配 Antigravity 2.34+，1930+ 条）
+├── dict.json                       # 汉化词典（适配 Antigravity 2.37.0，3040+ 条）
 ├── doctor.py                       # 只读健康诊断工具（同时提供 MiniWS 给注入器复用）
 ├── check_project.py                # 词典质量、JS/Python/Bash 语法与增量解析一键自检工具
 ├── LICENSE                         # MIT 开源协议
@@ -206,6 +206,18 @@ antigravity-zh-live/
 ---
 
 ## 更新日志
+
+### v0.3.6（2026-12-03）
+
+- **轻量化与性能优化**：`processElementAttrs` 改为先检测可翻译属性再按需执行 `closest()` 祖先回溯，消除全页约 90% 无效 DOM 回溯并缓存未命中属性；增量队列改用 $O(1)$ 游标出队替代 `shift()`；将后台空闲轮询与页面列表刷新周期回调至更省电的 `4.0s` / `6.0s`，并补充导航轮次动态正则。
+
+### v0.3.5（2026-12-03）
+
+- **修复切页/弹窗须刷新才汉化的问题**：重构 `observer_plus.js` 增量遍历队列为可中断续扫游标模式（`requestAnimationFrame` 优先调度，超 12ms 帧预算后在下一帧从断点续扫，彻底消除大面板子树被中途截断丢弃）；优化跨文本节点拼接还原逻辑。
+
+### v0.3.4（2026-12-03）
+
+- **全面适配 Antigravity 2.37.0**：词典有效词条由 1935 条扩充至 **3038 条**，完整覆盖新版分层权限预设与细粒度规则（文件/网络/沙箱/插件/组织策略）、环境变量与网络密钥、GitHub 细粒度权限策略、收件箱（Feeds / Inbox / Working Section / Auto-Resolve）、会话分组与 Fork/Worktree、群聊（Group Chat / Thread / FYI）、多智能体蜂群与 Chief of Staff、语音听写语言、旁问（`/btw`、`/help`）、Orchestrator 与 AI Credits、Best-of-N 与问卷、工具执行步骤、媒体/PDF/表格预览、Git 审查、SSH/Remote Control、自动化与开发者工具等。
 
 ### v0.3.3（2026-11-28）
 

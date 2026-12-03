@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Antigravity 汉化 v0.3.3 — 一键安装 / 同步部署到 LaunchAgent
+# Antigravity 汉化 v0.3.6 — 一键安装 / 同步部署到 LaunchAgent
 # ==============================================================
 # 支持两种场景：
 #   · 全新 Mac（首次迁移）：自动创建 ~/.antigravity-zh 与 LaunchAgent 开机自启服务

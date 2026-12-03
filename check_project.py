@@ -98,6 +98,16 @@ def check_js():
             fail(f"版本号不一致：run_observer_plus.py={m_app.group(1)} vs observer_plus.js={eng_ver}")
         elif m_app:
             ok(f"版本号一致（v{eng_ver}）")
+        readme_p = ROOT / "README.md"
+        if readme_p.exists():
+            first_line = readme_p.read_text(encoding="utf-8").splitlines()[0]
+            m_rd = re.search(r"v(\d+\.\d+\.\d+)", first_line)
+            if not m_rd:
+                warn("README.md 标题未提取到版本号")
+            elif m_rd.group(1) != eng_ver:
+                fail(f"README.md 标题版本号不一致：README.md=v{m_rd.group(1)} vs observer_plus.js=v{eng_ver}")
+            else:
+                ok(f"README.md 标题版本号一致（v{eng_ver}）")
 
     if not src.strip().endswith("(%%DICT%%);"):
         fail("observer_plus.js 结尾不符合 IIFE 契约 '(%%DICT%%);'")
