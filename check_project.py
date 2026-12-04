@@ -64,9 +64,22 @@ def check_dict():
         ok("dict.json 无大小写译文冲突")
 
     # 3. 确认思考档位保持英文
-    efforts = [k for k in ("Minimal", "Low", "Medium", "High", "xHigh", "Extra High", "Max") if k in entries]
+    efforts = [k for k in ("Minimal", "Low", "Medium", "High", "xHigh", "Extra High", "Extra", "Max") if k in entries]
     if efforts:
         warn(f"以下思考档位在 dict.json 中被翻译（按约定应保持英文）: {efforts}")
+
+    # 3.5 检查可被 dictLower 自动覆盖的冗余大小写重复键
+    redundant_case = []
+    for kl, vs in lower_map.items():
+        if len(vs) > 1 and len(set(v for _, v in vs)) == 1:
+            eligible = [
+                k for k, _ in vs
+                if (" " in k) or (len(k) >= 4 and not re.match(r"^[a-z0-9_-]+$", k))
+            ]
+            if len(eligible) > 1:
+                redundant_case.append(eligible)
+    if redundant_case:
+        warn(f"dict.json 含 {len(redundant_case)} 组可被 dictLower 覆盖的冗余大小写键: {redundant_case[:5]}")
 
     # 4. 检查冗余 HTML 实体键
     html_entities = [k for k in entries if re.search(r"&(?:amp|lt|gt|quot|nbsp);", k)]
@@ -108,6 +121,19 @@ def check_js():
                 fail(f"README.md 标题版本号不一致：README.md=v{m_rd.group(1)} vs observer_plus.js=v{eng_ver}")
             else:
                 ok(f"README.md 标题版本号一致（v{eng_ver}）")
+
+        for sh_name in ("deploy_to_launchagent.sh", "uninstall.sh"):
+            sh_p = ROOT / sh_name
+            if not sh_p.exists():
+                continue
+            head = "\n".join(sh_p.read_text(encoding="utf-8").splitlines()[:5])
+            m_sh = re.search(r"v(\d+\.\d+\.\d+)", head)
+            if not m_sh:
+                warn(f"{sh_name} 头部未提取到版本号")
+            elif m_sh.group(1) != eng_ver:
+                fail(f"{sh_name} 头部版本号不一致：{sh_name}=v{m_sh.group(1)} vs observer_plus.js=v{eng_ver}")
+            else:
+                ok(f"{sh_name} 头部版本号一致（v{eng_ver}）")
 
     if not src.strip().endswith("(%%DICT%%);"):
         fail("observer_plus.js 结尾不符合 IIFE 契约 '(%%DICT%%);'")

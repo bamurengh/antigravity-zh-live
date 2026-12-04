@@ -92,7 +92,7 @@
   try { window.__agy_dict = dict; } catch (e) {}
 
   // ====== 常量 ======
-  var ENGINE_VERSION = '0.3.6';          // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
+  var ENGINE_VERSION = '0.3.10';         // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
   var DICT_SIG = '%%DICT_SIG%%';         // 词典签名：词典热重载时变更，供注入器判断热替换
   var INIT_ZH = '%%INIT_ZH%%' !== 'false';
   var INIT_HUD = '%%INIT_HUD%%' !== 'false';
@@ -101,7 +101,7 @@
   var TR_ATTRS = ['placeholder', 'title', 'aria-label', 'data-tooltip'];
   // 极短高歧义词：只有作为元素内唯一文本（不含相邻拆句节点、不带前后空格拼接）时才允许翻译，
   // 避免 React 拆句（如 "No " + "automations" + " yet"）被误翻成 "否 自动化任务 yet"。
-  var AMBIGUOUS_SHORT = { No: 1, Yes: 1, On: 1, Off: 1, In: 1, Or: 1, To: 1 };
+  var AMBIGUOUS_SHORT = { No: 1, Yes: 1, On: 1, Off: 1, In: 1, Or: 1, To: 1, You: 1 };
   // 整棵子树跳过（既不翻文本也不翻属性，用于 TreeWalker 直接 FILTER_REJECT 剪枝）
   var PRUNE_TAGS = {
     SCRIPT: 1, STYLE: 1, CODE: 1, PRE: 1, SVG: 1, KBD: 1, SAMP: 1
@@ -229,17 +229,17 @@
     // 关键：原文里的空格（sep）不能无条件保留。
     // 英文靠空格分词，但中文不需要 —— "Conversation History" 的两段各自译为
     // 「对话」「历史」，中间那个原文空格必须丢掉，否则渲染成「对话 历史」。
-    // 规则：相邻两侧都是我方译文，且交界处是中文/数字，就去掉空格。
+    // 规则：相邻两侧都是我方译文，分隔符仅为纯空白，且交界处是中文/数字，就去掉空格。
     for (var k = 0; k < seg.length; k++) {
       var s = seg[k];
       if (k > 0) {
         var prev = seg[k - 1];
         var prevCh = out.slice(-1);
-        var nextCh = s.sep ? s.sep.charAt(0) : s.t.charAt(0);
-        var collapse = prev.tr && s.tr && /[\u4e00-\u9fa5\d]/.test(prevCh) && /[\u4e00-\u9fa5\d]/.test(nextCh);
+        var nextCh = s.t.charAt(0);
+        var sepIsBlank = !s.sep || /^\s+$/.test(s.sep);
+        var collapse = prev.tr && s.tr && sepIsBlank && /[\u4e00-\u9fa5\d]/.test(prevCh) && /[\u4e00-\u9fa5\d]/.test(nextCh);
         if (collapse) {
           out = out.replace(/\s+$/, '');
-          s.sep = s.sep.replace(/^\s+/, '');
         } else if (s.sep) {
           out += s.sep;                       // 原文的分隔符照旧保留
         }
@@ -248,6 +248,9 @@
       }
       out += s.t;
     }
+    // 保留最后一个英文片段之后的尾部标点（如 "Settings:" → "设置:"）
+    var trail = parts[parts.length - 1];
+    if (trail) out += trail;
     // 中文之间不留空格（兜底）
     out = out.replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, '$1');
     return out.trim();
@@ -283,16 +286,25 @@
     [/^You have used some of your 5-hour limit, it will fully refresh in (.+)\.$/, function(m) { return '你已使用了部分五小时额度，将在 ' + translateDuration(m[1]) + ' 后完全刷新。'; }],
     // 文件变更数
     [/^(\d+) files? changed$/, function(m) { return '更改了 ' + m[1] + ' 个文件'; }],
-    // 思考/工作时间（精确单位优先于泛化格式）
+    // 思考/工作/运行时间（精确单位与复合时长优先）
     [/^Thought for (\d+)s$/, function(m) { return '思考了 ' + m[1] + ' 秒'; }],
     [/^Thinking for (\d+)s$/, function(m) { return '正在思考 ' + m[1] + ' 秒'; }],
     [/^Worked for (\d+)s$/, function(m) { return '工作了 ' + m[1] + ' 秒'; }],
     [/^Worked for (\d+)m$/, function(m) { return '工作了 ' + m[1] + ' 分钟'; }],
     [/^Thought for (\d+)m$/, function(m) { return '思考了 ' + m[1] + ' 分钟'; }],
     [/^Thinking for (\d+)m$/, function(m) { return '正在思考 ' + m[1] + ' 分钟'; }],
-    [/^Thought for (\d+[hms]?\d*[ms]?)$/, function(m) { return '思考了 ' + m[1]; }],
-    [/^Thinking for (\d+[hms]?\d*[ms]?)$/, function(m) { return '正在思考 ' + m[1]; }],
-    [/^Worked for (\d+[hms]?\d*[ms]?)$/, function(m) { return '工作了 ' + m[1]; }],
+    [/^Worked for ((?:\d+[dhms]\s*)+)\s*·\s*(.+)$/, function(m) { return '工作了 ' + translateDuration(m[1]).trim() + ' · ' + m[2]; }],
+    [/^Thought for ((?:\d+[dhms]\s*)+)$/, function(m) { return '思考了 ' + translateDuration(m[1]).trim(); }],
+    [/^Thinking for ((?:\d+[dhms]\s*)+)$/, function(m) { return '正在思考 ' + translateDuration(m[1]).trim(); }],
+    [/^Worked for ((?:\d+[dhms]\s*)+)$/, function(m) { return '工作了 ' + translateDuration(m[1]).trim(); }],
+    [/^Running for ((?:\d+[dhms]\s*)+)$/, function(m) { return '已运行 ' + translateDuration(m[1]).trim(); }],
+    [/^Still thinking, (\d+) seconds?$/, function(m) { return '仍在思考，已耗时 ' + m[1] + ' 秒'; }],
+    // 独立复合时长（如步骤/状态栏的 1m 53s、2h 15m）
+    [/^(\d+)h (\d+)m$/, function(m) { return m[1] + '小时' + m[2] + '分'; }],
+    [/^(\d+)m (\d+)s$/, function(m) { return m[1] + '分' + m[2] + '秒'; }],
+    [/^(\d+)d (\d+)h$/, function(m) { return m[1] + '天' + m[2] + '小时'; }],
+    [/^(\d+)d (\d+)h (\d+)m left$/, function(m) { return '剩余 ' + m[1] + ' 天 ' + m[2] + ' 小时 ' + m[3] + ' 分钟'; }],
+    [/^(\d+)h (\d+)m left$/, function(m) { return '剩余 ' + m[1] + ' 小时 ' + m[2] + ' 分钟'; }],
     // 命令运行数
     [/^Ran (\d+) commands?$/, function(m) { return '运行了 ' + m[1] + ' 条命令'; }],
     // 探索任务/文件数
@@ -313,10 +325,20 @@
     [/^(\d+) tools? enabled$/, function(m) { return '已启用 ' + m[1] + ' 个工具'; }],
     // See all (N)
     [/^See all \((\d+)\)$/, function(m) { return '查看全部 (' + m[1] + ')'; }],
-    // 配额重置与剩余百分比（用量面板）
+    // 配额重置、储备重置与原生上下文窗口指示器（2.38+）
+    [/^Context window about (\d+(?:\.\d+)?)% full, compacted since the last response$/, function(m) { return '上下文窗口已用约 ' + m[1] + '%（上次回复后已压缩）'; }],
+    [/^Context window (\d+(?:\.\d+)?)% full$/, function(m) { return '上下文窗口已用 ' + m[1] + '%'; }],
+    [/^(\d+(?:\.\d+)?)% of the context window used$/, function(m) { return '已使用 ' + m[1] + '% 的上下文窗口'; }],
+    [/^(\d+(?:\.\d+)?)% used$/, function(m) { return '已使用 ' + m[1] + '%'; }],
+    [/^([\d.,]+[KM]?)\s+of\s+([\d.,]+[KM]?)\s+tokens$/i, function(m) { return '已用 ' + m[1] + ' / ' + m[2] + ' tokens'; }],
+    [/^Use banked reset \((\d+) left\)$/, function(m) { return '使用储备重置（剩余 ' + m[1] + ' 次）'; }],
     [/^Individual quota reached\. .+ Resets in (.+)\.$/, function(m) { return '个人配额已用尽。请升级订阅以提高额度。将在 ' + translateDuration(m[1]) + ' 后重置。'; }],
+    [/^Your quota for (.+) has been reached\. Switch to another available model to continue\.$/, function(m) { return '你的 ' + m[1] + ' 配额已用尽，请切换至其他可用模型继续。'; }],
+    [/^Your quota for (.+) will reset on (.+)\. Switch to another available model to continue\.$/, function(m) { return '你的 ' + m[1] + ' 配额将于 ' + m[2] + ' 重置，请切换至其他可用模型继续。'; }],
     [/^Your quota for (.+) has been reached\.$/, function(m) { return '你的 ' + m[1] + ' 配额已用尽。'; }],
     [/^Your quota for (.+) resets (.+)\.$/, function(m) { return '你的 ' + m[1] + ' 配额将在 ' + translateDuration(m[2]) + ' 后重置。'; }],
+    [/^Your plan's baseline quota will refresh on (.+)\.$/, function(m) { return '你的套餐基础配额将于 ' + m[1] + ' 刷新。'; }],
+    [/^You need (.+) AI Credits to send messages\. To continue using (.+) now, purchase more AI Credits\.$/, function(m) { return '需要 ' + m[1] + ' AI 额度才能发送消息。如需立即继续使用 ' + m[2] + '，请购买更多 AI 额度。'; }],
     [/^Your plan: (.+) · Trial$/, function(m) { return '你的套餐：' + m[1] + ' · 试用版'; }],
     [/^Your plan: (.+)$/, function(m) { return '你的套餐：' + m[1]; }],
     [/^Available AI credits: (.+)$/, function(m) { return '可用 AI 额度：' + m[1]; }],
@@ -344,7 +366,7 @@
     [/^Send feedback as (.+)$/, function(m) { return '以 ' + m[1] + ' 身份发送反馈'; }],
     [/^(\d+) active conversations?$/, function(m) { return m[1] + ' 个活跃对话'; }],
     [/^(\d+) archived conversations?$/, function(m) { return m[1] + ' 个已归档对话'; }],
-    [/^(\d+) comments?$/, function(m) { return m[1] + ' 条评论'; }],
+    [/^(\d+) comments?$/, function(m) { return m[1] + ' 条批注'; }],
     [/^Comment \((\d+)\)$/, function(m) { return '批注 (' + m[1] + ')'; }],
     [/^(\d+) hidden hosts?$/, function(m) { return m[1] + ' 个隐藏主机'; }],
     [/^(\d+) MCP servers? failed to start$/, function(m) { return m[1] + ' 个 MCP 服务器启动失败'; }],
@@ -360,7 +382,7 @@
     [/^Conversation: (.+)$/, function(m) { return '对话：' + m[1]; }],
     [/^Project: (.+)$/, function(m) { return '项目：' + m[1]; }],
     [/^(\d+) Drafts?$/, function(m) { return m[1] + ' 份草稿'; }],
-    [/^Resume (\d+) comment drafts?$/, function(m) { return '继续编辑 ' + m[1] + ' 条评论草稿'; }],
+    [/^Resume (\d+) comment drafts?$/, function(m) { return '继续编辑 ' + m[1] + ' 条批注草稿'; }],
     [/^Start Best-of-(\d+)$/, function(m) { return '开始 Best-of-' + m[1]; }],
     [/^Compare responses from (\d+) models side-by-side to find the best result\.$/, function(m) { return '并排对比 ' + m[1] + ' 个模型的回复，选出最佳结果。'; }],
     // 2.37+ 工具执行状态、对话/分组/市场动态文案
@@ -379,16 +401,16 @@
     [/^Used MCP tool: (.+)$/, function(m) { return '已使用 MCP 工具：' + m[1]; }],
     [/^Used tool: (.+)$/, function(m) { return '已使用工具：' + m[1]; }],
     [/^Ran command: `(.+)`$/, function(m) { return '已运行命令：`' + m[1] + '`'; }],
-    [/^Editing ([^\n]+)$/, function(m) { return '正在编辑 ' + m[1]; }],
-    [/^Reading ([^\n]+)$/, function(m) { return '正在读取 ' + m[1]; }],
-    [/^Listing ([^\n]+)$/, function(m) { return '正在列出 ' + m[1]; }],
-    [/^Explored ([^\n]+)$/, function(m) { return '已探索 ' + m[1]; }],
+    [/^Editing (?!.*\.[\s$])([^\n]{1,80})$/, function(m) { return '正在编辑 ' + m[1]; }],
+    [/^Reading (?!.*\.[\s$])([^\n]{1,80})$/, function(m) { return '正在读取 ' + m[1]; }],
+    [/^Listing (?!.*\.[\s$])([^\n]{1,80})$/, function(m) { return '正在列出 ' + m[1]; }],
+    [/^Explored (?!.*\.[\s$])([^\n]{1,80})$/, function(m) { return '已探索 ' + m[1]; }],
     [/^Task "([^"]+)"$/, function(m) { return '任务「' + m[1] + '」'; }],
     [/^Creating (.+)…$/, function(m) { return '正在创建 ' + m[1] + '…'; }],
     [/^Creating (.+)\.\.\.$/, function(m) { return '正在创建 ' + m[1] + '…'; }],
     [/^Move to Group: (.+)$/, function(m) { return '移动到分组：' + m[1]; }],
-    [/^Move to (.+)$/, function(m) { return '移动到 ' + m[1]; }],
-    [/^Remove from (.+)$/, function(m) { return '从 ' + m[1] + ' 移除'; }],
+    [/^Move to (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '移动到 ' + m[1]; }],
+    [/^Remove from (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '从 ' + m[1] + ' 移除'; }],
     [/^Forked from (.+)$/, function(m) { return '分叉自 ' + m[1]; }],
     [/^Pin Entire (.+)$/, function(m) { return '置顶整个 ' + lookupWord(m[1]); }],
     [/^Search for "(.+)" in the Marketplace$/, function(m) { return '在插件市场中搜索「' + m[1] + '」'; }],
@@ -399,11 +421,11 @@
     [/^Plugins in (.+)$/, function(m) { return lookupWord(m[1]) + ' 中的插件'; }],
     [/^See more in (.+)$/, function(m) { return '在「' + lookupWord(m[1]) + '」中查看更多'; }],
     [/^See less in (.+)$/, function(m) { return '在「' + lookupWord(m[1]) + '」中收起'; }],
-    [/^Adding (.+)$/, function(m) { return '正在添加 ' + m[1]; }],
+    [/^Adding (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '正在添加 ' + m[1]; }],
     [/^Add & apply (.+)$/, function(m) { return '添加并应用 ' + m[1]; }],
-    [/^Enabling (.+)$/, function(m) { return '正在启用 ' + m[1]; }],
+    [/^Enabling (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '正在启用 ' + m[1]; }],
     [/^Enable & apply (.+)$/, function(m) { return '启用并应用 ' + m[1]; }],
-    [/^Applied (.+)$/, function(m) { return '已应用 ' + m[1]; }],
+    [/^Applied (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '已应用 ' + m[1]; }],
     [/^Unfold lines (\d+)-(\d+)$/, function(m) { return '展开第 ' + m[1] + '-' + m[2] + ' 行'; }],
     [/^Fold lines (\d+)-(\d+)$/, function(m) { return '折叠第 ' + m[1] + '-' + m[2] + ' 行'; }],
     [/^Showing first (\d+) references$/, function(m) { return '显示前 ' + m[1] + ' 个引用'; }],
@@ -422,6 +444,45 @@
     [/^Failed to load instances: (.+)$/, function(m) { return '加载实例失败：' + m[1]; }],
     [/^Account this MCP server uses: (.+)$/, function(m) { return '此 MCP 服务器使用的账号：' + m[1]; }],
     [/^This ([^\s]+) overrides your global permission settings\.$/, function(m) { return '此' + lookupWord(m[1]) + '覆盖了你的全局权限设置。'; }],
+    // 2.38+ 新增动态文案（子智能体、消息排队、浏览器下载、Chrome 导入、导航与文件限制）
+    [/^Go to turn (\d+) of (\d+)$/, function(m) { return '跳转到第 ' + m[1] + ' / ' + m[2] + ' 轮'; }],
+    [/^Turn (\d+)$/, function(m) { return '第 ' + m[1] + ' 轮'; }],
+    [/^Step (\d+) of (\d+)$/, function(m) { return '第 ' + m[1] + ' / ' + m[2] + ' 步'; }],
+    [/^Downloads, (\d+)% complete$/, function(m) { return '下载中，已完成 ' + m[1] + '%'; }],
+    [/^Message queued\. (\d+) messages? in queue\.$/, function(m) { return '消息已排队，队列中共有 ' + m[1] + ' 条消息。'; }],
+    [/^Marked (\d+) conversations? as read$/, function(m) { return '已将 ' + m[1] + ' 个对话标记为已读'; }],
+    [/^Sort and filter conversations \((\d+) active\)$/, function(m) { return '排序和筛选对话（已启用 ' + m[1] + ' 项）'; }],
+    [/^Show (\d+) more subagents?$/, function(m) { return '显示更多 ' + m[1] + ' 个子智能体'; }],
+    [/^Open Subagent: (.+)$/, function(m) { return '打开子智能体：' + m[1]; }],
+    [/^Invoked subagent: (.+)$/, function(m) { return '已调用子智能体：' + m[1]; }],
+    [/^Agent finished: (.+)$/, function(m) { return '智能体已完成：' + m[1]; }],
+    [/^Remove context from (.+)$/, function(m) { return '移除上下文：' + m[1]; }],
+    [/^Zoom (\d+)%, reset to fit$/, function(m) { return '缩放 ' + m[1] + '%，重置为适应窗口'; }],
+    [/^The browser blocked the download of (.+)$/, function(m) { return '浏览器已拦截 ' + m[1] + ' 的下载'; }],
+    [/^No cookies found for (.+) in Chrome\.$/, function(m) { return '未在 Chrome 中找到 ' + m[1] + ' 的 Cookie。'; }],
+    [/^Could not import cookies for (.+)\.$/, function(m) { return '无法导入 ' + m[1] + ' 的 Cookie。'; }],
+    [/^Nothing is running on port (\d+)$/, function(m) { return '端口 ' + m[1] + ' 上没有运行中的服务'; }],
+    [/^Waiting for (\d+) timers?$/, function(m) { return '等待 ' + m[1] + ' 个定时器'; }],
+    [/^(\d+) agents? working quietly in the background\. Anything that needs your input will show up here\.$/, function(m) { return m[1] + ' 个智能体正在后台静默运行，需要你输入时将在此显示。'; }],
+    [/^(\d+) Files? With Changes$/, function(m) { return m[1] + ' 个已更改文件'; }],
+    [/^Hey (.+), what should we build today\?$/, function(m) { return '你好 ' + m[1] + '，今天我们来构建些什么？'; }],
+    [/^You have (\d+) conversations? in progress\. Updating will cancel them and you'll need to manually restart them\.$/, function(m) { return '当前有 ' + m[1] + ' 个对话正在进行中。更新将取消这些对话，之后需手动重启。'; }],
+    [/^File "([^"]+)" exceeds the 256 KiB per-file limit\.$/, function(m) { return '文件「' + m[1] + '」超过单文件 256 KiB 上限。'; }],
+    [/^Folder "([^"]+)" exceeds the 100-file limit\.$/, function(m) { return '文件夹「' + m[1] + '」超过 100 个文件上限。'; }],
+    [/^Folder "([^"]+)" must contain a SKILL\.md file at its root\.$/, function(m) { return '文件夹「' + m[1] + '」根目录必须包含 SKILL.md 文件。'; }],
+    [/^Reset (.+) to default$/, function(m) { return '将 ' + lookupWord(m[1]) + ' 重置为默认'; }],
+    [/^Today (\d+:\d+(?:\s*[AP]M)?)$/, function(m) { return '今天 ' + m[1]; }],
+    [/^Yesterday (\d+:\d+(?:\s*[AP]M)?)$/, function(m) { return '昨天 ' + m[1]; }],
+    [/^Last used (.+)$/, function(m) { return '上次使用：' + translateDuration(m[1]); }],
+    [/^Saved Gemini API key ending in (.+)$/, function(m) { return '已保存尾号为 ' + m[1] + ' 的 Gemini API 密钥'; }],
+    [/^Changes take effect after restarting (.+)\.$/, function(m) { return '重启 ' + m[1] + ' 后更改生效。'; }],
+    [/^Configure what the agent can do in local and (.+) conversations\.$/, function(m) { return '配置智能体在本地和' + lookupWord(m[1]) + '对话中可执行的操作。'; }],
+    [/^Controls permissions for (.+) conversations\.$/, function(m) { return '控制' + lookupWord(m[1]) + '对话的权限。'; }],
+    [/^Configure global network secrets and environment variables for your (.+) environments\.$/, function(m) { return '为你的' + lookupWord(m[1]) + '环境配置全局网络密钥和环境变量。'; }],
+    [/^Configure global network secrets for your (.+) environments\.$/, function(m) { return '为你的' + lookupWord(m[1]) + '环境配置全局网络密钥。'; }],
+    [/^Delete all (.+) data$/, function(m) { return '删除所有' + lookupWord(m[1]) + '数据'; }],
+    [/^Delete All (.+) Data\?$/, function(m) { return '删除所有' + lookupWord(m[1]) + '数据？'; }],
+    [/^Permanently delete your (.+) conversations, projects, scheduled tasks, connected plugins and settings\. Data in the desktop app and your Google account are not affected\.$/, function(m) { return '永久删除你的' + lookupWord(m[1]) + '对话、项目、定时任务、已连接插件和设置。桌面应用和你的 Google 账号中的数据不受影响。'; }],
     // @ / 菜单里的长描述前缀匹配（避免尾部变化导致失配）
     [/^Install or enable the Google Drive plugin in Customizations to search files with @drive:/, function() { return '在自定义中安装或启用 Google Drive 插件，即可通过 @drive: 搜索文件或粘贴链接。'; }],
     [/^\(Preview & Quota Heavy\) Run a swarm: several agents working in parallel on one task/, function() { return '（预览版·较耗配额）启动蜂群协作：多个智能体在各自工作区中并行处理同一任务。'; }],
@@ -434,9 +495,29 @@
     [/^(\d+)d ago$/, function(m) { return m[1] + '天前'; }],
     [/^(\d+)w ago$/, function(m) { return m[1] + '周前'; }],
     [/^(\d+)mo ago$/, function(m) { return m[1] + '个月前'; }],
-    [/^(\d+[dhms]) ago$/, function(m) { return m[1] + ' 前'; }],
     [/^(\d+)mo$/, function(m) { return m[1] + '个月'; }],
   ];
+
+  // 按首字符对 PATTERNS 建立轻量索引桶，避免未命中文本线性扫描全部 ~165 条正则
+  var patternBuckets = {};
+  var patternDigit = [];
+  var patternAny = [];
+  (function buildPatternIndex() {
+    for (var i = 0; i < PATTERNS.length; i++) {
+      var item = PATTERNS[i];
+      var src = item[0].source;
+      var mAlpha = src.match(/^\^([A-Za-z])(?![?*+|])/);
+      if (mAlpha) {
+        var ch = mAlpha[1];
+        if (!patternBuckets[ch]) patternBuckets[ch] = [];
+        patternBuckets[ch].push(item);
+      } else if (/^\^\((?:\\d|\[\\d)/.test(src)) {
+        patternDigit.push(item);
+      } else {
+        patternAny.push(item);
+      }
+    }
+  })();
 
   // 仅在侧边栏 / 导航区 / time 标签中生效的极简相对时间（避免误伤正文中的 "3m"、"2h" 等）
   var COMPACT_TIME_PATTERNS = [
@@ -473,9 +554,17 @@
   }
 
   function tryPatternMatch(text) {
-    for (var i = 0; i < PATTERNS.length; i++) {
-      var m = text.match(PATTERNS[i][0]);
-      if (m) return PATTERNS[i][1](m);
+    var ch = text.charAt(0);
+    var list = (ch >= '0' && ch <= '9') ? patternDigit : patternBuckets[ch];
+    if (list) {
+      for (var i = 0; i < list.length; i++) {
+        var m = text.match(list[i][0]);
+        if (m) return list[i][1](m);
+      }
+    }
+    for (var j = 0; j < patternAny.length; j++) {
+      var m2 = text.match(patternAny[j][0]);
+      if (m2) return patternAny[j][1](m2);
     }
     return null;
   }
@@ -503,6 +592,9 @@
         return normalized.replace(trimmed, dictLower[lower]);
       }
     }
+    // 前置长度与代码/数据拦截：避免长段英文正文或代码路径进入正则与短语切分
+    if (trimmed.length > 240) return null;
+    if (looksLikeCode(trimmed) || looksLikeData(trimmed)) return null;
     // 1.5) 正则模式匹配：处理含动态数字/时间的 UI 文本
     var patternResult = tryPatternMatch(trimmed);
     if (patternResult !== null) {
@@ -510,7 +602,6 @@
     }
     // 2) 短语切分兜底（原版在这里直接放弃）
     if (trimmed.length > 120) return null;          // 长句几乎不可能是 UI 文案
-    if (looksLikeCode(trimmed) || looksLikeData(trimmed)) return null;
     return translatePhrase(normalized);
   }
 
@@ -570,9 +661,20 @@
     return true;
   }
 
-  // 特殊语境：模型列表等处的 "New" 徽章（非 "+ New" 新建按钮）应显示为 "新" 而非 "新建"
-  function fixNewBadge(cur, trimmedCur, result, parent) {
-    if (trimmedCur !== 'New' || result !== '新建' || !parent) return result;
+  // 特殊语境修正：
+  // 1) 模型列表等处的 "New" 徽章（非 "+ New" 新建按钮）应显示为 "新" 而非 "新建"
+  // 2) 原生上下文面板（context-usage-panel）内的 "Free" 应译为 "剩余"，避免污染套餐页 "Free"
+  function fixContextualLabel(cur, trimmedCur, result, parent) {
+    if (!parent) return result;
+    if (trimmedCur === 'Free' && result === null) {
+      try {
+        if (parent.closest && parent.closest('[data-testid="context-usage-panel"]')) {
+          return cur.replace('Free', '剩余');
+        }
+      } catch (e) {}
+      return result;
+    }
+    if (trimmedCur !== 'New' || result !== '新建') return result;
     var pText = (parent.textContent || '').trim();
     if (pText.indexOf('+') !== -1) return result;
     var gp = parent.parentElement;
@@ -624,7 +726,7 @@
 
     var result = tryTranslate(cur);
     if (result === null) result = tryCompactTime(cur, parent);
-    result = fixNewBadge(cur, trimmedCur, result, parent);
+    result = fixContextualLabel(cur, trimmedCur, result, parent);
     if (result !== null && result !== cur) {
       if (textOrigins && !textOrigins.has(node)) textOrigins.set(node, cur);   // 只记首次见到的原文
       node.textContent = result;
@@ -879,6 +981,7 @@
   var hudLastRouteId = undefined;
   var hudExpanded = false;
   var hudCapOverride = 0; // 0 = 自动
+  var hudStyle = 'full';  // 'full' = 完整（上下文+速度） | 'speed' = 仅速度（与 2.38+ 原生上下文指示器互补）
   var hudEnabled = INIT_HUD;
   var hudThemeObserver = null;
   var hudStreamTimer = null;
@@ -1395,9 +1498,22 @@
     }
   }
 
+  function hasNativeContextIndicator() {
+    try {
+      var el = document.querySelector && document.querySelector('[data-testid="context-usage-indicator"]');
+      if (!el || !el.isConnected) return false;
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      return !!(r && r.width > 0 && r.height > 0);
+    } catch (e) {
+      return false;
+    }
+  }
+
   function createHudHost() {
     if (hudHost || typeof document.createElement !== 'function') return;
     hudCapOverride = parseInt(loadStorage('__agy_hud_ctx_cap', '0'), 10) || 0;
+    var savedStyle = loadStorage('__agy_hud_style', 'full');
+    hudStyle = (savedStyle === 'speed') ? 'speed' : 'full';
 
     hudHost = document.createElement('div');
     hudHost.id = '__agy_metrics_host';
@@ -1461,6 +1577,7 @@
       '.leg{display:inline-flex;align-items:center;gap:4px;}' +
       '.leg-dot{width:6px;height:6px;border-radius:50%;display:inline-block;}' +
       '.cap-row{display:flex;align-items:center;justify-content:space-between;font-size:10px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.12);}' +
+      '.cap-row+.cap-row{margin-top:6px;}' +
       '.wrap.light .cap-row{border-top-color:rgba(15,23,42,0.07);}' +
       '.cap-label{opacity:.65;}' +
       '.cap-group{display:flex;gap:3px;}' +
@@ -1537,7 +1654,18 @@
           fillCompactCommand();
           return;
         }
-        var btn = e.target && e.target.closest ? e.target.closest('.cap-btn') : null;
+        var styleBtn = e.target && e.target.closest ? e.target.closest('.style-btn[data-style]') : null;
+        if (styleBtn) {
+          var nextStyle = styleBtn.getAttribute('data-style') === 'speed' ? 'speed' : 'full';
+          if (hudStyle !== nextStyle) {
+            hudStyle = nextStyle;
+            saveStorage('__agy_hud_style', hudStyle);
+            renderHud();
+            if (hudExpanded) positionPopover();
+          }
+          return;
+        }
+        var btn = e.target && e.target.closest ? e.target.closest('.cap-btn[data-cap]') : null;
         if (btn) {
           var v = parseInt(btn.getAttribute('data-cap') || '0', 10);
           hudCapOverride = isNaN(v) ? 0 : v;
@@ -1738,8 +1866,11 @@
 
     // 使用 ResizeObserver / 挂载时缓存的可用宽度，避免每次渲染强制同步布局
     var availWidth = hudAvailWidth;
+    var speedOnly = hudStyle === 'speed';
     // 4 档自适应：full (>=260) / compact (>=165) / ctx-only (>=78) / icon-only (<78)
-    var mode = availWidth >= 260 ? 'full' : (availWidth >= 165 ? 'compact' : (availWidth >= 78 ? 'ctx' : 'icon'));
+    var mode = speedOnly
+      ? (availWidth >= 140 ? 'full' : 'compact')
+      : (availWidth >= 260 ? 'full' : (availWidth >= 165 ? 'compact' : (availWidth >= 78 ? 'ctx' : 'icon')));
     var isWorking = detectDomWorking() || !!(m && m.isWorking);
     var liveTps = (streamActive && streamLastTps)
       ? streamLastTps
@@ -1750,7 +1881,7 @@
 
     var zhOn = window.__agy_zh_enabled !== false;
     var chipRenderKey = [
-      isDark ? 1 : 0, hudExpanded ? 1 : 0, mode,
+      isDark ? 1 : 0, hudExpanded ? 1 : 0, mode, hudStyle,
       m ? m.convId : '', m ? m.updatedAt : 0,
       ctxTok, limit, isWorking ? 1 : 0, liveTps, idleTps,
       zhOn ? 1 : 0
@@ -1759,7 +1890,11 @@
     if (chipRenderKey !== lastHudRenderKey) {
       lastHudRenderKey = chipRenderKey;
 
-      if (ring) {
+      var ringSvg = ring && ring.parentNode ? ring.parentNode : null;
+      if (ringSvg && ringSvg.style) {
+        ringSvg.style.display = speedOnly ? 'none' : '';
+      }
+      if (ring && !speedOnly) {
         var circ = 2 * Math.PI * 5.5;
         var offset = circ * (1 - Math.min(1, pct / 100));
         var ringStroke = !m ? '#94a3b8' : (pct >= 85 ? '#ef4444' : (pct >= 65 ? '#f59e0b' : (isDark ? '#60a5fa' : '#2563eb')));
@@ -1769,10 +1904,10 @@
       }
 
       var midDot = hudShadow.querySelector ? hudShadow.querySelector('.mid-dot') : null;
-      var showSpd = (mode === 'full' || mode === 'compact');
+      var showSpd = speedOnly || (mode === 'full' || mode === 'compact');
 
       if (ctxText) {
-        if (mode === 'icon') {
+        if (speedOnly || mode === 'icon') {
           ctxText.style.display = 'none';
         } else {
           ctxText.style.display = '';
@@ -1786,7 +1921,7 @@
         }
       }
 
-      if (midDot) midDot.style.display = showSpd ? '' : 'none';
+      if (midDot) midDot.style.display = (!speedOnly && showSpd) ? '' : 'none';
 
       if (spdDot && spdText) {
         if (!showSpd) {
@@ -1807,7 +1942,7 @@
                 ? (Math.round(idleTps) + ' t/s')
                 : ('上次平均 ' + idleTps + ' tok/s');
             } else {
-              spdText.textContent = !m ? '新对话' : '暂无测速';
+              spdText.textContent = !m ? (speedOnly ? '- tok/s' : '新对话') : '暂无测速';
             }
           }
         }
@@ -1822,9 +1957,10 @@
     positionPopover();
 
     if (popBody) {
+      var nativeCtx = hasNativeContextIndicator();
       var popWorking = isWorking;
       var popRenderKey = [
-        isDark ? 1 : 0, zhOn ? 1 : 0, hudCapOverride, limit,
+        isDark ? 1 : 0, zhOn ? 1 : 0, hudCapOverride, hudStyle, nativeCtx ? 1 : 0, limit,
         popWorking ? 1 : 0, anchorModel.name,
         m ? m.convId : '', m ? m.updatedAt : 0,
         m ? m.modelSteps : 0, m ? m.totalOutputTokens : 0, ctxTok
@@ -1838,6 +1974,12 @@
         var active = hudCapOverride === val ? ' active' : '';
         return '<button class="cap-btn' + active + '" data-cap="' + val + '">' + label + '</button>';
       }).join('');
+      var styleRowHtml =
+        '<div class="cap-row"><span class="cap-label">底栏样式</span><div class="cap-group">' +
+          '<button class="cap-btn style-btn' + (hudStyle === 'full' ? ' active' : '') + '" data-style="full">完整</button>' +
+          '<button class="cap-btn style-btn' + (hudStyle === 'speed' ? ' active' : '') + '" data-style="speed">仅速度</button>' +
+        '</div></div>' +
+        (nativeCtx ? '<div class="cap-note">已检测到新版原生上下文指示器，可切换“仅速度”避免底栏重复显示圆环</div>' : '');
 
       var zhBtnHtml = '<button type="button" class="zh-toggle' + (zhOn ? '' : ' en') + '" title="点击原地切换中/英文（免刷新）">' + (zhOn ? '中' : 'EN') + '</button>';
 
@@ -1857,6 +1999,7 @@
             '</div>' +
             '<div class="stack-track"></div>' +
             '<div class="cap-row"><span class="cap-label">窗口基准</span><div class="cap-group">' + capBtns + '</div></div>' +
+            styleRowHtml +
             '<div class="cap-note">注：Gemini 底层支持 1M，Antigravity 常在 256K~512K 触发自动压缩</div>' +
           '</div>' +
           '<div class="empty">当前为新对话，发送消息并完成首次模型调用后自动展示遥测数据。</div>';
@@ -1929,6 +2072,7 @@
             '<span class="leg"><i class="leg-dot" style="background:' + (isDark ? 'rgba(148,163,184,0.6)' : '#cbd5e1') + '"></i>输出 ' + formatTok(outTok) + '</span>' +
           '</div>' +
           '<div class="cap-row"><span class="cap-label">窗口基准</span><div class="cap-group">' + capBtns + '</div></div>' +
+          styleRowHtml +
           '<div class="cap-note">注：Gemini 底层支持 1M，Antigravity 常在 256K~512K 触发自动压缩</div>' +
         '</div>' +
         '<div class="tele-grid">' +
@@ -2075,20 +2219,6 @@
       attributeFilter: TR_ATTRS
     });
     return true;
-  }
-
-  // ====== 启动时登记「当前页面现有文本」作为原文 ======
-  // 这样中英切换不必依赖是哪个引擎实例翻的：只要本实例启动时见到过原文，
-  // 关闭翻译时就能还原回去（节点被 React 更新时以最新一次为准）。
-  function captureExisting() {
-    if (!document.body || !textOrigins) return;
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
-    var n;
-    while ((n = walker.nextNode())) {
-      var t = n.textContent || '';
-      if (!t.trim() || !/[A-Za-z]/.test(t)) continue;   // 只登记含英文的节点
-      if (!textOrigins.has(n)) textOrigins.set(n, t);
-    }
   }
 
   // ====== 还原英文（中英切换用）======
@@ -2238,7 +2368,6 @@
   function boot() {
     if (!document.body) { setTimeout(boot, 50); return; }
     observe();
-    captureExisting();          // 先登记现状（英文原文），再开始翻译
     var repaired = 0;
     var startZh = window.__agy_zh_flag !== false;
     if (startZh) {

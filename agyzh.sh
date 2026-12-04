@@ -45,6 +45,15 @@ case "$MODE" in
     echo "▶ 切到英文"
     if agent_running; then
       launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
+      sleep 1
+      if agent_running; then
+        pkill -f "$PROC_PATTERN" 2>/dev/null || true
+        sleep 1
+      fi
+      if agent_running; then
+        echo "  ⚠️ 后台进程未能完全停止，请手动结束 run_observer_plus.py 进程后再重试。"
+        exit 1
+      fi
       echo "  ✓ 已停止自动注入（不再往页面注入汉化）"
     else
       echo "  · 自动注入本来就是停的"
@@ -68,6 +77,7 @@ case "$MODE" in
     launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
     sleep 1
     ERR="$(mktemp)"
+    trap 'rm -f "${ERR:-}"' EXIT
     if launchctl bootstrap "gui/$UID_NUM" "$PLIST" 2>"$ERR" \
        || launchctl load -w "$PLIST" 2>>"$ERR" \
        || launchctl kickstart "gui/$UID_NUM/$LABEL" 2>>"$ERR"; then
@@ -91,10 +101,8 @@ case "$MODE" in
       echo "      /usr/bin/python3 \"$AGY_DIR/run_observer_plus.py\" &"
       echo
       echo "  暂停状态未改变：脚本没有记录成 on，避免误报。"
-      rm -f "$ERR"
       exit 1
     fi
-    rm -f "$ERR"
     ;;
   status)
     WANT="$(read_state)"

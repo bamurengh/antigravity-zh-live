@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Antigravity 汉化 v0.3.6 — 一键安装 / 同步部署到 LaunchAgent
+# Antigravity 汉化 v0.3.10 — 一键安装 / 同步部署到 LaunchAgent
 # ==============================================================
 # 支持两种场景：
 #   · 全新 Mac（首次迁移）：自动创建 ~/.antigravity-zh 与 LaunchAgent 开机自启服务
@@ -26,6 +26,11 @@ for arg in "$@"; do
     -h|--help)
       echo "用法: bash deploy_to_launchagent.sh [--no-metrics | --metrics-only]"
       exit 0
+      ;;
+    *)
+      echo "❌ 未知参数: $arg"
+      echo "用法: bash deploy_to_launchagent.sh [--no-metrics | --metrics-only]"
+      exit 1
       ;;
   esac
 done
@@ -118,6 +123,7 @@ LAUNCH_FAILED=0
 launchctl bootout "gui/$U/$LABEL" 2>/dev/null || true
 sleep 1
 ERR_FILE="$(mktemp)"
+trap 'rm -f "${ERR_FILE:-}"' EXIT
 if ! launchctl bootstrap "gui/$U" "$PLIST" 2>"$ERR_FILE"; then
   if ! launchctl load -w "$PLIST" 2>>"$ERR_FILE"; then
     LAUNCH_FAILED=1
@@ -126,6 +132,7 @@ if ! launchctl bootstrap "gui/$U" "$PLIST" 2>"$ERR_FILE"; then
   fi
 fi
 rm -f "$ERR_FILE"
+ERR_FILE=""
 sleep 3
 
 echo "════════════════════════════════════════════════════"

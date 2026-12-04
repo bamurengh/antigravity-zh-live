@@ -26,6 +26,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import socket
 import struct
 import sys
@@ -42,8 +43,8 @@ APP_CANDIDATES = [
     Path.home() / "Applications" / "Antigravity.app",
 ]
 
-CJK_RE = __import__("re").compile(r"[\u4e00-\u9fa5]")
-ASCII_WORD_RE = __import__("re").compile(r"[A-Za-z]")
+CJK_RE = re.compile(r"[\u4e00-\u9fa5]")
+ASCII_WORD_RE = re.compile(r"[A-Za-z]")
 
 
 # ============================================================
@@ -189,7 +190,7 @@ class MiniWS:
             if fin:
                 return payload.decode("utf-8", errors="replace")
 
-    def evaluate(self, expression, timeout_msg="执行超时"):
+    def evaluate(self, expression):
         self._seq += 1
         req_id = self._seq
         self.send(json.dumps({
@@ -309,6 +310,23 @@ def read_port_file(rep):
     return port
 
 
+def is_antigravity_page(target):
+    """筛选 Antigravity 主界面页面，排除 DevTools、扩展与空白占位页。"""
+    if target.get("type") != "page":
+        return False
+    url = (target.get("url") or "").strip()
+    if not url:
+        return False
+    blocked_prefixes = ("data:", "about:", "devtools://", "chrome://", "chrome-extension://", "view-source:")
+    if url.startswith(blocked_prefixes):
+        return False
+    allowed_prefixes = ("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost", "app://", "vscode-file://", "file://")
+    if url.startswith(allowed_prefixes):
+        return True
+    title = target.get("title") or ""
+    return "Antigravity" in title
+
+
 def cdp_http(rep, port):
     rep.section("4. CDP HTTP 接口")
     for path in ("/json/version", "/json/list"):
@@ -340,8 +358,8 @@ def cdp_http(rep, port):
             except ValueError:
                 rep.add("fail", "/json/list 非 JSON", raw[:120].decode(errors="replace"))
                 return None
-            pages = [t for t in targets if t.get("type") == "page"]
-            other = [t for t in targets if t.get("type") != "page"]
+            pages = [t for t in targets if is_antigravity_page(t)]
+            other = [t for t in targets if not is_antigravity_page(t)]
             if not pages:
                 rep.add("warn", "没有可注入的 page 目标",
                         detail=f"全部目标 {len(targets)} 个，非 page 类型 {len(other)} 个",
@@ -441,12 +459,12 @@ def check_injection(rep, ws, entries):
 
 CODE_PREFIXES = ("window.", "//", "/*", "*", ".", "#", "@", "(function", "html,", "div:",
                  "table", "--", "import ", "export ", "const ", "function ", "var ")
-PATH_RE = __import__("re").compile(r"^(~|/)[\w./\- ]+$")
-FILE_RE = __import__("re").compile(r"^[\w.\-]+\.(js|json|ts|tsx|css|md|py|html|ya?ml|toml)$", __import__("re").I)
-TIME_RE = __import__("re").compile(r"^\d+[smhd]$")
-DATA_RE = __import__("re").compile(r"^[\w.\-]+/[\w.\-]+$")
-JS_RE = __import__("re").compile(r"^(if|for|while|return|switch|try|catch|class|await|async)\b")
-SHELL_RE = __import__("re").compile(r"^(python3?|node|npm|pnpm|git|cd|sudo|brew|curl|chmod|ls|cat|echo)\b")
+PATH_RE = re.compile(r"^(~|/)[\w./\- ]+$")
+FILE_RE = re.compile(r"^[\w.\-]+\.(js|json|ts|tsx|css|md|py|html|ya?ml|toml)$", re.I)
+TIME_RE = re.compile(r"^\d+[smhd]$")
+DATA_RE = re.compile(r"^[\w.\-]+/[\w.\-]+$")
+JS_RE = re.compile(r"^(if|for|while|return|switch|try|catch|class|await|async)\b")
+SHELL_RE = re.compile(r"^(python3?|node|npm|pnpm|git|cd|sudo|brew|curl|chmod|ls|cat|echo)\b")
 BARE_LITERALS = {"true", "false", "null", "undefined", "NaN"}
 
 
@@ -499,8 +517,8 @@ def check_coverage(rep, ws):
           }
           const SKIP = { SCRIPT:1, STYLE:1, CODE:1, PRE:1, TEXTAREA:1, SVG:1, KBD:1, SAMP:1 };
           for (const el of document.querySelectorAll('*')) {
-            if (SKIP[el.tagName]) continue;
-            if (el.id === '__agy_metrics_host' || (el.closest && el.closest('#__agy_metrics_host, code, pre, svg'))) continue;
+            if (SKIP[el.tagName] || el.isContentEditable) continue;
+            if (el.id === '__agy_metrics_host' || (el.closest && el.closest('#__agy_metrics_host, code, pre, svg, textarea, [contenteditable="true"], [class*="language-"]'))) continue;
             for (const n of el.childNodes) {
               if (n.nodeType !== 3) continue;
               const t = (n.textContent || '').trim();

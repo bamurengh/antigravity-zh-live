@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Antigravity 汉化 v0.3.6 — 一键完整卸载脚本
+# Antigravity 汉化 v0.3.10 — 一键完整卸载脚本
 # ==========================================
 # 用法:
 #   bash uninstall.sh               # 完整卸载（默认）
@@ -52,12 +52,12 @@ if [ -x "$PY_BIN" ] && [ -f "$DST/doctor.py" ]; then
 import http.client, json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from doctor import MiniWS, DEVTOOLS_PORT_FILE
+from doctor import MiniWS, DEVTOOLS_PORT_FILE, is_antigravity_page
 if DEVTOOLS_PORT_FILE.exists():
     port = int(DEVTOOLS_PORT_FILE.read_text().strip().split("\n")[0])
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     conn.request("GET", "/json/list")
-    pages = [t for t in json.loads(conn.getresponse().read()) if t.get("type") == "page"]
+    pages = [t for t in json.loads(conn.getresponse().read()) if is_antigravity_page(t)]
     conn.close()
     cleaned = 0
     for p in pages:
