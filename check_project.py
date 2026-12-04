@@ -268,6 +268,38 @@ def check_incremental_parser():
     ok("transcript.jsonl 字节偏移增量解析 & CDP 目标过滤验证通过")
 
 
+def check_readme_tree():
+    """核对 README.md 目录结构与 Git 跟踪文件清单一致，防止增删文件后文档脱节。"""
+    readme_p = ROOT / "README.md"
+    if not readme_p.exists() or not (ROOT / ".git").exists():
+        return
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return
+    r = subprocess.run([git_bin, "-c", "core.quotepath=false", "ls-files"], cwd=str(ROOT), capture_output=True, text=True)
+    if r.returncode != 0:
+        return
+    tracked = {line.strip() for line in r.stdout.splitlines() if line.strip() and "/" not in line.strip()}
+    src = readme_p.read_text(encoding="utf-8")
+    m = re.search(r"## 目录结构[\s\S]*?```text\n([\s\S]*?)```", src)
+    if not m:
+        warn("README.md 未找到「## 目录结构」代码块")
+        return
+    listed = set()
+    for line in m.group(1).splitlines():
+        mm = re.match(r"^[├└]──\s+(\S+)", line.strip())
+        if mm:
+            listed.add(mm.group(1))
+    missing = sorted(tracked - listed)
+    extra = sorted(listed - tracked)
+    if missing:
+        fail(f"README.md 目录结构缺少仓库文件: {missing}")
+    elif extra:
+        warn(f"README.md 目录结构含未跟踪文件: {extra}")
+    else:
+        ok(f"README.md 目录结构与仓库文件一致（共 {len(tracked)} 个文件）")
+
+
 def main():
     check_dict()
     check_js()
@@ -275,6 +307,7 @@ def main():
     check_shell_scripts()
     check_bundle_and_js_syntax()
     check_incremental_parser()
+    check_readme_tree()
     print("-" * 48)
     if ERRORS:
         print(f"自检失败：{len(ERRORS)} 项错误，{len(WARNINGS)} 项警告")
