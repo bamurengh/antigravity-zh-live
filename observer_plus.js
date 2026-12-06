@@ -53,7 +53,7 @@
   // ====== 建词典（_meta 再兜一层；支持可选的 _config 覆盖）======
   var dict = {};
   var dictLower = {};
-  var dictKeys = [];
+  var dictCount = 0;
   var singleWordBuckets = {};  // 按首字符分桶的不含空格词条（按长度降序），加速 matchRun
   (function buildDict() {
     for (var k in DICT) {
@@ -71,6 +71,7 @@
       if (typeof k !== 'string' || typeof v !== 'string') continue;
       var kk = k.trim();
       if (kk.length < 2 || !/[a-zA-Z]/.test(kk)) continue;
+      if (!Object.prototype.hasOwnProperty.call(dict, kk)) dictCount++;
       dict[kk] = v;
       if (kk.length >= 4 || kk.indexOf(' ') !== -1) {
         var kl = kk.toLowerCase();
@@ -85,14 +86,15 @@
     for (var ch in singleWordBuckets) {
       singleWordBuckets[ch].sort(function(a, b) { return b.length - a.length; });
     }
-    dictKeys = Object.keys(dict);
+    // 释放原始词典参数引用，便于 V8 GC 尽早回收冗余对象
+    DICT = null;
   })();
 
   // 只读暴露，供 doctor.py 审计覆盖率（不参与翻译决策）
   try { window.__agy_dict = dict; } catch (e) {}
 
   // ====== 常量 ======
-  var ENGINE_VERSION = '0.3.10';         // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
+  var ENGINE_VERSION = '0.4.0';          // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
   var DICT_SIG = '%%DICT_SIG%%';         // 词典签名：词典热重载时变更，供注入器判断热替换
   var INIT_ZH = '%%INIT_ZH%%' !== 'false';
   var INIT_HUD = '%%INIT_HUD%%' !== 'false';
@@ -219,8 +221,10 @@
       changed = true;
       if (r.text) seg.push({ t: r.text, tr: true, sep: lead });
       if (r.tail) {
+        var remAlpha = r.tail.replace(/\d+/g, '');   // 纯数字是运行时动态值，不算混杂
+        if (!CFG.allowPartialPhrases && /[A-Za-z0-9]/.test(remAlpha)) return null;  // 严格模式早停
         seg.push({ t: r.tail, tr: false, sep: r.text ? '' : lead });
-        leftover += r.tail.replace(/\d+/g, '');   // 纯数字是运行时动态值，不算混杂
+        leftover += remAlpha;
       }
     }
     if (!changed || !seg.length) return null;
@@ -358,6 +362,7 @@
     [/^(\d+)\/(\d+) steps$/, function(m) { return m[1] + '/' + m[2] + ' 步'; }],
     [/^Turn (\d+) of (\d+)$/, function(m) { return '第 ' + m[1] + ' / ' + m[2] + ' 轮'; }],
     [/^No more older messages, showing (\d+) of (\d+)$/, function(m) { return '没有更早的消息了，已显示 ' + m[1] + '/' + m[2]; }],
+    [/^Load older messages, showing (\d+) of (\d+)$/, function(m) { return '加载更早的消息，已显示 ' + m[1] + '/' + m[2]; }],
     // 2.34+ 选择器、设置页计数、快捷键 aria-label 与欢迎语
     [/^Welcome back, (.+)\. Where should we pick up\?$/, function(m) { return '欢迎回来，' + m[1] + '。我们从哪里继续？'; }],
     [/^Welcome to (.+)!$/, function(m) { return '欢迎使用 ' + m[1] + '！'; }],
@@ -375,6 +380,7 @@
     [/^Shortcut (.+) for (.+)$/, function(m) { return '「' + lookupWord(m[2]) + '」的快捷键 ' + m[1]; }],
     [/^Agent permissions preset selector, current: (.+)$/, function(m) { return '智能体权限预设选择器，当前：' + lookupWord(m[1]); }],
     [/^Agent permissions preset: ([^,]+), (.+)$/, function(m) { return '智能体权限预设：' + lookupWord(m[1]) + '，' + lookupWord(m[2]); }],
+    [/^Select model, current: (.+?)\. Applies to \/btw and messages sent after this turn$/, function(m) { return '选择模型，当前：' + m[1] + '（适用于 /btw 及本轮之后发送的消息）'; }],
     [/^Select model, current: (.+)$/, function(m) { return '选择模型，当前：' + m[1]; }],
     [/^Select project, current: (.+)$/, function(m) { return '选择项目，当前：' + lookupWord(m[1]); }],
     [/^Where the agent runs, current: (.+)$/, function(m) { return '智能体运行位置，当前：' + lookupWord(m[1]); }],
@@ -401,16 +407,16 @@
     [/^Used MCP tool: (.+)$/, function(m) { return '已使用 MCP 工具：' + m[1]; }],
     [/^Used tool: (.+)$/, function(m) { return '已使用工具：' + m[1]; }],
     [/^Ran command: `(.+)`$/, function(m) { return '已运行命令：`' + m[1] + '`'; }],
-    [/^Editing (?!.*\.[\s$])([^\n]{1,80})$/, function(m) { return '正在编辑 ' + m[1]; }],
-    [/^Reading (?!.*\.[\s$])([^\n]{1,80})$/, function(m) { return '正在读取 ' + m[1]; }],
-    [/^Listing (?!.*\.[\s$])([^\n]{1,80})$/, function(m) { return '正在列出 ' + m[1]; }],
-    [/^Explored (?!.*\.[\s$])([^\n]{1,80})$/, function(m) { return '已探索 ' + m[1]; }],
+    [/^Editing (?!.*\.(?:\s|$))([^\n]{1,80})$/, function(m) { return '正在编辑 ' + m[1]; }],
+    [/^Reading (?!.*\.(?:\s|$))([^\n]{1,80})$/, function(m) { return '正在读取 ' + m[1]; }],
+    [/^Listing (?!.*\.(?:\s|$))([^\n]{1,80})$/, function(m) { return '正在列出 ' + m[1]; }],
+    [/^Explored (?!.*\.(?:\s|$))([^\n]{1,80})$/, function(m) { return '已探索 ' + m[1]; }],
     [/^Task "([^"]+)"$/, function(m) { return '任务「' + m[1] + '」'; }],
     [/^Creating (.+)…$/, function(m) { return '正在创建 ' + m[1] + '…'; }],
     [/^Creating (.+)\.\.\.$/, function(m) { return '正在创建 ' + m[1] + '…'; }],
     [/^Move to Group: (.+)$/, function(m) { return '移动到分组：' + m[1]; }],
-    [/^Move to (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '移动到 ' + m[1]; }],
-    [/^Remove from (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '从 ' + m[1] + ' 移除'; }],
+    [/^Move to (?!.*\.(?:\s|$))([^\n]{1,64})$/, function(m) { return '移动到 ' + m[1]; }],
+    [/^Remove from (?!.*\.(?:\s|$))([^\n]{1,64})$/, function(m) { return '从 ' + m[1] + ' 移除'; }],
     [/^Forked from (.+)$/, function(m) { return '分叉自 ' + m[1]; }],
     [/^Pin Entire (.+)$/, function(m) { return '置顶整个 ' + lookupWord(m[1]); }],
     [/^Search for "(.+)" in the Marketplace$/, function(m) { return '在插件市场中搜索「' + m[1] + '」'; }],
@@ -421,11 +427,11 @@
     [/^Plugins in (.+)$/, function(m) { return lookupWord(m[1]) + ' 中的插件'; }],
     [/^See more in (.+)$/, function(m) { return '在「' + lookupWord(m[1]) + '」中查看更多'; }],
     [/^See less in (.+)$/, function(m) { return '在「' + lookupWord(m[1]) + '」中收起'; }],
-    [/^Adding (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '正在添加 ' + m[1]; }],
+    [/^Adding (?!.*\.(?:\s|$))([^\n]{1,64})$/, function(m) { return '正在添加 ' + m[1]; }],
     [/^Add & apply (.+)$/, function(m) { return '添加并应用 ' + m[1]; }],
-    [/^Enabling (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '正在启用 ' + m[1]; }],
+    [/^Enabling (?!.*\.(?:\s|$))([^\n]{1,64})$/, function(m) { return '正在启用 ' + m[1]; }],
     [/^Enable & apply (.+)$/, function(m) { return '启用并应用 ' + m[1]; }],
-    [/^Applied (?!.*\.[\s$])([^\n]{1,64})$/, function(m) { return '已应用 ' + m[1]; }],
+    [/^Applied (?!.*\.(?:\s|$))([^\n]{1,64})$/, function(m) { return '已应用 ' + m[1]; }],
     [/^Unfold lines (\d+)-(\d+)$/, function(m) { return '展开第 ' + m[1] + '-' + m[2] + ' 行'; }],
     [/^Fold lines (\d+)-(\d+)$/, function(m) { return '折叠第 ' + m[1] + '-' + m[2] + ' 行'; }],
     [/^Showing first (\d+) references$/, function(m) { return '显示前 ' + m[1] + ' 个引用'; }],
@@ -520,14 +526,10 @@
   })();
 
   // 仅在侧边栏 / 导航区 / time 标签中生效的极简相对时间（避免误伤正文中的 "3m"、"2h" 等）
-  var COMPACT_TIME_PATTERNS = [
-    [/^(\d+)s$/, function(m) { return m[1] + '秒'; }],
-    [/^(\d+)m$/, function(m) { return m[1] + '分钟'; }],
-    [/^(\d+)h$/, function(m) { return m[1] + '小时'; }],
-    [/^(\d+)d$/, function(m) { return m[1] + '天'; }],
-    [/^(\d+)w$/, function(m) { return m[1] + '周'; }],
-    [/^(\d+)y$/, function(m) { return m[1] + '年'; }],
-  ];
+  var COMPACT_TIME_RE = /^(\d+)([smhdwy])$/;
+  var COMPACT_TIME_UNITS = { s: '秒', m: '分钟', h: '小时', d: '天', w: '周', y: '年' };
+  var UNICODE_SPACE_RE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/;
+  var UNICODE_SPACE_G_RE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;
 
   function isSidebarOrTimeEl(el) {
     if (!el) return false;
@@ -544,13 +546,13 @@
   }
 
   function tryCompactTime(text, parentEl) {
-    if (!isSidebarOrTimeEl(parentEl)) return null;
+    // 关键：必须先匹配极简时长格式再检测元素位置，避免对页面 99% 的普通 <span> 触发 getBoundingClientRect() 强制同步回流
     var trimmed = String(text).trim();
-    for (var i = 0; i < COMPACT_TIME_PATTERNS.length; i++) {
-      var m = trimmed.match(COMPACT_TIME_PATTERNS[i][0]);
-      if (m) return text.replace(trimmed, COMPACT_TIME_PATTERNS[i][1](m));
-    }
-    return null;
+    if (trimmed.length < 2 || trimmed.length > 5) return null;
+    var m = trimmed.match(COMPACT_TIME_RE);
+    if (!m) return null;
+    if (!isSidebarOrTimeEl(parentEl)) return null;
+    return text.replace(trimmed, m[1] + COMPACT_TIME_UNITS[m[2]]);
   }
 
   function tryPatternMatch(text) {
@@ -570,14 +572,16 @@
   }
 
   function tryTranslate(text) {
+    if (!text) return null;
+    var raw = String(text);
+    // 快路径：纯中文、数字或符号直接跳过，避免无意义的 Unicode 空白正则替换与字符串分配
+    if (!/[a-zA-Z]/.test(raw)) return null;
     // 关键：把不换行空格(U+00A0/U+202F/U+2007)与其它 Unicode 空白统一成普通空格。
     // Antigravity 的不少设置标签用的是 U+00A0（如 "Queued Messages"、"Prevent Sleep"），
     // 不归一化就会导致词典键匹配不上——原版 observer.js 在这里全军覆没。
-    var normalized = String(text)
-      .replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' ');
+    var normalized = UNICODE_SPACE_RE.test(raw) ? raw.replace(UNICODE_SPACE_G_RE, ' ') : raw;
     var trimmed = normalized.trim();
     if (!trimmed || trimmed.length < 2) return null;
-    if (!/[a-zA-Z]/.test(trimmed)) return null;
 
     // 1) 精确命中（与原版行为一致，只是先做了空白归一化）
     if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {
@@ -619,6 +623,8 @@
   function tryTranslateSplitContainer(el) {
     if (!el || el.nodeType !== 1 || !INLINE_CONTAINER_TAGS[el.tagName]) return false;
     if (isSkippableParent(el)) return false;
+    // 保护模型选择器内部多节点（模型名 + 思考档位），避免干扰 React diff 更新
+    try { if (el.closest && el.closest('[data-testid="model-selector-trigger"]')) return false; } catch (e) {}
     var children = el.childNodes;
     if (!children || children.length < 2 || children.length > 6) return false;
     // 只处理全部由纯文本节点或注释节点组成的容器（不破坏包含按钮/图标/链接的子元素）
@@ -652,7 +658,7 @@
     if (res === null || res === trimmed) return false;
     for (var k = 0; k < textNodes.length; k++) {
       var tn = textNodes[k];
-      if (textOrigins && !textOrigins.has(tn)) textOrigins.set(tn, origList[k]);
+      if (textOrigins) textOrigins.set(tn, origList[k]);
       tn.textContent = (k === 0) ? res : '';
       if (textOrigin) textOrigin.set(tn, tn.textContent);
       if (textSeen) textSeen.add(tn);
@@ -702,6 +708,14 @@
       return;
     }
 
+    if (!/[a-zA-Z]/.test(cur)) {
+      if (textOrigins && textOrigins.has(node)) textOrigins.delete(node);
+      if (textOrigin) textOrigin.set(node, cur);
+      if (textSeen) textSeen.add(node);
+      else node[MARK] = true;
+      return;
+    }
+
     var parent = node.parentElement;
     if (isSkippableParent(parent)) {
       if (textSeen) textSeen.add(node);
@@ -718,6 +732,7 @@
     if (AMBIGUOUS_SHORT[trimmedCur]) {
       var hasSiblingText = parent && parent.childNodes && parent.childNodes.length > 1;
       if (hasSiblingText || cur !== trimmedCur) {
+        if (textOrigins && textOrigins.has(node)) textOrigins.delete(node);
         if (textOrigin) textOrigin.set(node, cur);
         if (textSeen) textSeen.add(node);
         return;
@@ -728,12 +743,13 @@
     if (result === null) result = tryCompactTime(cur, parent);
     result = fixContextualLabel(cur, trimmedCur, result, parent);
     if (result !== null && result !== cur) {
-      if (textOrigins && !textOrigins.has(node)) textOrigins.set(node, cur);   // 只记首次见到的原文
+      if (textOrigins) textOrigins.set(node, cur);   // 始终记录当前译文对应的最新英文原文，防 React 复用节点还原出过时文本
       node.textContent = result;
       touchedText++;
       if (textOrigin) textOrigin.set(node, result);
-    } else if (textOrigin) {
-      textOrigin.set(node, cur);   // 记住原值，避免同一个未命中串被反复尝试
+    } else {
+      if (textOrigins && textOrigins.has(node)) textOrigins.delete(node);
+      if (textOrigin) textOrigin.set(node, cur);     // 记住原值，避免同一个未命中串被反复尝试
     }
     if (textSeen) textSeen.add(node);
     else node[MARK] = true;
@@ -771,6 +787,10 @@
           if (!store) { store = {}; attrOrigin.set(el, store); }
           store[attrName] = trimVal;
         }
+        if (attrOrigins) {
+          var amOld = attrOrigins.get(el);
+          if (amOld && (attrName in amOld)) delete amOld[attrName];
+        }
         continue;
       }
       if (attrOrigin) {
@@ -780,7 +800,7 @@
       if (attrOrigins) {
         var am = attrOrigins.get(el);
         if (!am) { am = {}; attrOrigins.set(el, am); }
-        if (!(attrName in am)) am[attrName] = rawVal;   // 只记第一次的英文原文
+        am[attrName] = rawVal;   // 始终记录当前译文对应的最新英文原文，避免 React 复用节点时残留过时状态
       }
       el.setAttribute(attrName, next);
       touchedAttr++;
@@ -803,26 +823,6 @@
       PRUNE_NODE_FILTER,
       false
     );
-  }
-
-  // ====== 修复旧引擎遗留的「中文 空格 中文」 ======
-  // 早期版本会把 "Conversation History" 渲染成「对话 历史」；那些节点已被旧引擎
-  // 标记、内容也不再变化，新引擎不会重新处理它们。这里做一次遍历把词间空格抹掉。
-  // 只动「中文之间的空白」，不碰任何其它字符，因此对正文/代码无风险。
-  var CJK_SPACE_RE = /([\u4e00-\u9fa5])[ \t\u00a0]+(?=[\u4e00-\u9fa5])/g;
-  function repairCjkSpacing() {
-    if (!document.body) return 0;
-    var walker = createPrunedWalker(document.body);
-    var n, fixed = 0;
-    while ((n = walker.nextNode())) {
-      if (n.nodeType !== 3) continue;
-      if (isSkippableParent(n.parentElement)) continue;
-      var t = n.textContent || '';
-      if (t.indexOf(' ') === -1 && t.indexOf('\t') === -1 && t.indexOf('\u00a0') === -1) continue;
-      var nv = t.replace(CJK_SPACE_RE, '$1');
-      if (nv !== t) { n.textContent = nv; fixed++; }
-    }
-    return fixed;
   }
 
   // ====== 遍历 ======
@@ -953,29 +953,37 @@
     schedule();
   }
 
-  // ====== 统计（供外部审计）======
+  // ====== 统计（供外部审计，原地更新单实例对象避免高频 GC）======
+  var statsObj = {
+    engine: 'observer_plus',
+    version: ENGINE_VERSION,
+    dictSig: DICT_SIG,
+    cjkSpacingFixed: 0,
+    textRestored: 0,
+    dictSize: dictCount,
+    textNodesTranslated: 0,
+    attrsTranslated: 0,
+    pending: 0,
+    enabled: true,
+    watchingAttributes: true,
+    strict: !CFG.allowPartialPhrases,
+    hud: true
+  };
   function syncStats() {
-    window.__agy_zh_stats = {
-      engine: 'observer_plus',
-      version: ENGINE_VERSION,
-      dictSig: DICT_SIG,
-      cjkSpacingFixed: cjkFixed,
-      textRestored: restored,
-      dictSize: dictKeys.length,
-      textNodesTranslated: touchedText,
-      attrsTranslated: touchedAttr,
-      pending: pending.length - pendingHead,
-      enabled: window.__agy_zh_enabled !== false,
-      watchingAttributes: true,
-      strict: !CFG.allowPartialPhrases,
-      hud: true
-    };
+    statsObj.cjkSpacingFixed = cjkFixed;
+    statsObj.textRestored = restored;
+    statsObj.textNodesTranslated = touchedText;
+    statsObj.attrsTranslated = touchedAttr;
+    statsObj.pending = pending.length - pendingHead;
+    statsObj.enabled = window.__agy_zh_enabled !== false;
+    window.__agy_zh_stats = statsObj;
   }
 
   // ====== 上下文窗口与 Token 生成速度 HUD（内嵌到「选择模型」按钮旁，Shadow DOM 隔离）======
   var hudHost = null;
   var hudShadow = null;
   var hudWrap = null;
+  var hudEls = null;
   var hudPayload = null;
   var hudActiveConvId = null;
   var hudLastRouteId = undefined;
@@ -984,8 +992,11 @@
   var hudStyle = 'full';  // 'full' = 完整（上下文+速度） | 'speed' = 仅速度（与 2.38+ 原生上下文指示器互补）
   var hudEnabled = INIT_HUD;
   var hudThemeObserver = null;
+  var cachedDarkTheme = null;
   var hudStreamTimer = null;
   var hudRemountTimer = null;
+  var hudStateCheckTimer = null;
+  var hudResizeRaf = 0;
   var hudResizeHandler = null;
   var hudResizeObserver = null;
   var hudObservedRow = null;
@@ -998,8 +1009,8 @@
   var hudAnchorBtn = null;
   var isRestoring = false;
   var domDirty = true;
-  var lastRescanAt = 0;
   var lastPruneAt = 0;
+  var pruneWatermark = 2000;
   var rescanWalker = null;
 
   // DOM 流式输出实时测速状态
@@ -1010,7 +1021,7 @@
   var streamEmaTps = null;
   var streamLastAt = 0;
   var streamWasWorking = false;
-  var domWorkCache = { ts: 0, val: false };
+  var domWorkCache = { ts: 0, state: 'unknown' };
 
   function escapeHtml(s) {
     return String(s === null || s === undefined ? '' : s)
@@ -1041,23 +1052,31 @@
     return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
 
-  function detectDarkTheme() {
+  function detectDarkTheme(force) {
+    if (!force && cachedDarkTheme !== null) return cachedDarkTheme;
+    var res = true;
     try {
       var root = document.documentElement;
-      if (root && root.classList) {
-        if (root.classList.contains('light')) return false;
-        if (root.classList.contains('dark')) return true;
+      if (root) {
+        var dt = root.getAttribute ? (root.getAttribute('data-theme') || '').toLowerCase() : '';
+        if (dt === 'light') { cachedDarkTheme = false; return false; }
+        if (dt === 'dark') { cachedDarkTheme = true; return true; }
+        if (root.classList) {
+          if (root.classList.contains('light')) { cachedDarkTheme = false; return false; }
+          if (root.classList.contains('dark')) { cachedDarkTheme = true; return true; }
+        }
       }
       if (document.body && window.getComputedStyle) {
         var bg = window.getComputedStyle(document.body).backgroundColor || '';
         var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
         if (m) {
           var lum = 0.299 * (+m[1]) + 0.587 * (+m[2]) + 0.114 * (+m[3]);
-          return lum < 140;
+          res = lum < 140;
         }
       }
     } catch (e) {}
-    return true;
+    cachedDarkTheme = res;
+    return res;
   }
 
   function estimateTokensFromText(txt) {
@@ -1071,42 +1090,53 @@
     return cjk * 0.67 + rest * 0.25;
   }
 
+  var NON_CHAT_STREAM_SEL = '#__agy_metrics_host, aside, nav, [class*="sidebar"], [data-sidebar], [data-sidebar-row-id], [data-sidebar-section-id], .agy-row-actions, [contenteditable="true"], textarea, input, [role="dialog"], [role="menu"], [role="listbox"]';
   function isInMainChatArea(el) {
     if (!el) return false;
     try {
-      if (el.id === '__agy_metrics_host') return false;
-      if (el.closest) {
-        if (el.closest('#__agy_metrics_host, aside, nav, [class*="sidebar"], [data-sidebar], [data-sidebar-row-id], [data-sidebar-section-id], .agy-row-actions')) return false;
-      }
+      if (el.id === '__agy_metrics_host' || el.isContentEditable) return false;
+      var tag = el.tagName;
+      if (tag === 'TEXTAREA' || tag === 'INPUT') return false;
+      if (el.closest && el.closest(NON_CHAT_STREAM_SEL)) return false;
     } catch (e) {}
     return true;
   }
 
-  function detectDomWorking() {
+  function detectDomWorkingState() {
     var now = Date.now();
-    if (now - domWorkCache.ts < 150) return domWorkCache.val;
-    var working = false;
+    if (now - domWorkCache.ts < 150) return domWorkCache.state;
+    var state = 'unknown';
+    var hasControlAnchor = false;
     var STOP_RE = /^(Cancel|Stop|Stop generating|Stop execution|Stop this agent|Stopping|Interrupt the agent|取消|停止$|停止生成|停止执行|停止此智能体|正在停止|中断智能体)/i;
     var EXCLUDE_RE = /(Voice|语音|Editing|编辑|Side|侧边)/i;
     try {
-      // 1) 最精准信号：Antigravity 输入框右下角运行态的取消/停止按钮
-      var cancelBtn = document.querySelector && document.querySelector('[data-testid="input-cancel-button"]');
-      if (cancelBtn && isVisibleButton(cancelBtn)) {
-        working = true;
+      // 1) 最精准信号：Antigravity 输入框右下角运行态的取消/停止按钮（遍历防 SPA 隐藏页遮蔽）
+      if (document.querySelectorAll) {
+        var cancelBtns = document.querySelectorAll('[data-testid="input-cancel-button"]');
+        for (var ci = 0; ci < cancelBtns.length; ci++) {
+          if (isVisibleButton(cancelBtns[ci])) {
+            state = 'working';
+            break;
+          }
+        }
       }
       // 1.5) 用户在 AI 运行期间往输入框打字时，取消按钮会临时变成发送/排队箭头，
       // 但权限选择按钮会保持 disabled 且 aria-label 提示 "while the agent is running"
-      if (!working && document.querySelector) {
-        var permBtn = document.querySelector('[data-testid="permissions-selector-trigger"]');
-        if (permBtn && permBtn.isConnected) {
-          var pAria = (permBtn.getAttribute('aria-label') || '') + ' ' + ((attrOrigins && attrOrigins.get(permBtn) && attrOrigins.get(permBtn)['aria-label']) || '');
+      if (state !== 'working' && document.querySelectorAll) {
+        var permBtns = document.querySelectorAll('[data-testid="permissions-selector-trigger"]');
+        for (var pi = 0; pi < permBtns.length; pi++) {
+          var permBtn = permBtns[pi];
+          if (!isVisibleButton(permBtn)) continue;
+          hasControlAnchor = true;
+          var pAria = permBtn.getAttribute('aria-label') || '';
           if (permBtn.disabled || permBtn.getAttribute('aria-disabled') === 'true' || /while the agent is running|智能体运行期间/i.test(pAria)) {
-            working = true;
+            state = 'working';
+            break;
           }
         }
       }
       // 2) 兜底：在当前输入框整栏容器（向上最多 8 层，高度 <= 420px）内匹配取消/停止按钮
-      if (!working && hudAnchorBtn && hudAnchorBtn.isConnected) {
+      if (state !== 'working' && hudAnchorBtn && hudAnchorBtn.isConnected) {
         var scope = null;
         var box = hudAnchorBtn.parentElement;
         for (var up = 0; up < 8 && box && box.parentElement; up++) {
@@ -1115,34 +1145,45 @@
           box = box.parentElement;
         }
         var btns = scope && scope.querySelectorAll ? scope.querySelectorAll('button, [role="button"]') : [];
+        if (btns.length > 0) hasControlAnchor = true;
         for (var i = 0; i < btns.length; i++) {
           var b = btns[i];
           if (!isVisibleButton(b)) continue;
           var aria = (b.getAttribute && b.getAttribute('aria-label')) || '';
           var title = (b.getAttribute && b.getAttribute('title')) || '';
-          var origMap = attrOrigins ? attrOrigins.get(b) : null;
-          var origAria = (origMap && origMap['aria-label']) ? origMap['aria-label'] : '';
-          var origTitle = (origMap && origMap['title']) ? origMap['title'] : '';
-          var candidates = [aria, title, origAria, origTitle];
+          var candidates = [aria, title];
           for (var c = 0; c < candidates.length; c++) {
             var s = candidates[c].trim();
             if (!s) continue;
             if (!EXCLUDE_RE.test(s) && STOP_RE.test(s)) {
-              working = true;
+              state = 'working';
               break;
             }
           }
-          if (working) break;
+          if (state === 'working') break;
         }
+      }
+      if (state !== 'working' && hasControlAnchor) {
+        state = 'idle';
       }
     } catch (e) {}
     domWorkCache.ts = now;
-    domWorkCache.val = working;
-    return working;
+    domWorkCache.state = state;
+    return state;
+  }
+
+  function computeIsWorking(m) {
+    // 优先信任前端 DOM 实时状态：明确检测到运行态/空闲态时不再被后端日志兜底窗口反向覆盖
+    var domState = detectDomWorkingState();
+    if (domState === 'working') return true;
+    if (domState === 'idle') return false;
+    return !!(m && m.isWorking);
   }
 
   function recordStreamingMutation(mu) {
     if (!hudHost || !hudEnabled) return;
+    // 空闲期彻底跳过流式测速，防止用户打字、滚动列表或打开弹窗误算 tok/s 并唤醒 250ms 定时器
+    if (detectDomWorkingState() === 'idle') return;
     var now = Date.now();
     var deltaChars = 0;
     var deltaTok = 0;
@@ -1189,6 +1230,7 @@
       streamEvents.push({ t: now, tok: deltaTok });
       streamLastAt = now;
       while (streamEvents.length && now - streamEvents[0].t > 2800) streamEvents.shift();
+      if (streamEvents.length > 200) streamEvents = streamEvents.slice(-120);
       var recentCount = 0;
       for (var j = streamEvents.length - 1; j >= 0; j--) {
         if (now - streamEvents[j].t <= 1800) recentCount++;
@@ -1264,16 +1306,29 @@
     hudStreamTimer = null;
   }
 
+  function scheduleWorkingCheck() {
+    if (hudStateCheckTimer || hudStreamTimer || !hudEnabled || !hudHost || !hudHost.isConnected) return;
+    hudStateCheckTimer = setTimeout(function() {
+      hudStateCheckTimer = null;
+      if (document.hidden || !hudEnabled || !hudHost || !hudHost.isConnected) return;
+      domWorkCache.ts = 0; // 强制读取最新 DOM 状态
+      var routeChanged = syncRouteChange();
+      var m = pickActiveConversation(hudPayload);
+      var working = computeIsWorking(m);
+      if (routeChanged || working !== streamWasWorking) {
+        renderHud();
+        if (working) startStreamTimer();
+      }
+    }, 120);
+  }
+
   function updateStreamSpeed() {
     if (document.hidden) return;
     var routeChanged = syncRouteChange();
     var now = Date.now();
     var m = pickActiveConversation(hudPayload);
-    var isWorking = detectDomWorking() || !!(m && m.isWorking);
-
-    if (routeChanged) {
-      renderHud();
-    }
+    var isWorking = computeIsWorking(m);
+    var stateChanged = (streamWasWorking !== isWorking);
 
     if (!streamWasWorking && isWorking) {
       streamEmaTps = null;
@@ -1285,14 +1340,15 @@
       streamLastTps = null;
       streamEmaTps = null;
       streamEvents = [];
-      renderHud();
     }
     streamWasWorking = isWorking;
 
+    if (routeChanged || stateChanged) {
+      renderHud();
+    }
+
     if (!streamActive) {
-      if (isWorking) {
-        renderHud();
-      } else if (!streamEvents.length || (now - streamLastAt) > 2200) {
+      if (!isWorking && (!streamEvents.length || (now - streamLastAt) > 2200)) {
         // 回归空闲：彻底停止 250ms 定时器，空闲时 0 唤醒
         streamEvents = [];
         stopStreamTimer();
@@ -1403,20 +1459,30 @@
   function findModelSelectorAnchor() {
     if (!document.querySelectorAll) return null;
     var LABEL_RE = /^(Select model|Select a model|Change model|Model Selection|选择模型|切换模型)/i;
-    var TEXT_RE = /(Gemini|Claude|GPT|Carbon|Neon|Hydrogen|Flash|Sonnet|Opus|Orchestrator|编排器|Select [Mm]odel|选择模型)/;
+    var TEXT_RE = /(Gemini|Claude|GPT|Carbon|Neon|Hydrogen|Flash|Sonnet|Opus|Orchestrator|编排器|Select [Mm]odel|No Model Selected|选择模型|未选择模型)/;
     var modelBtn = null;
 
     try {
-      var btns = document.querySelectorAll('button, [role="button"]');
-      for (var i = 0; i < btns.length; i++) {
-        var b = btns[i];
-        if (!isVisibleButton(b)) continue;
-        var aria = (b.getAttribute && b.getAttribute('aria-label')) || '';
-        var origMap = attrOrigins ? attrOrigins.get(b) : null;
-        var origAria = (origMap && origMap['aria-label']) ? origMap['aria-label'] : '';
-        if (LABEL_RE.test(aria.trim()) || LABEL_RE.test(origAria.trim())) {
-          modelBtn = b;
+      // 优先直接匹配新版稳定的 data-testid 锚点（O(1) 且兼容“未选择模型”占位态）
+      var triggers = document.querySelectorAll('[data-testid="model-selector-trigger"]');
+      for (var ti = 0; ti < triggers.length; ti++) {
+        if (isVisibleButton(triggers[ti])) {
+          modelBtn = triggers[ti];
           break;
+        }
+      }
+      if (!modelBtn) {
+        var btns = document.querySelectorAll('button, [role="button"]');
+        for (var i = 0; i < btns.length; i++) {
+          var b = btns[i];
+          if (!isVisibleButton(b)) continue;
+          var aria = (b.getAttribute && b.getAttribute('aria-label')) || '';
+          var origMap = attrOrigins ? attrOrigins.get(b) : null;
+          var origAria = (origMap && origMap['aria-label']) ? origMap['aria-label'] : '';
+          if (LABEL_RE.test(aria.trim()) || LABEL_RE.test(origAria.trim())) {
+            modelBtn = b;
+            break;
+          }
         }
       }
 
@@ -1481,7 +1547,7 @@
 
   function positionPopover() {
     if (!hudShadow || !hudHost || !hudExpanded) return;
-    var popEl = hudShadow.getElementById('agy-pop');
+    var popEl = (hudEls && hudEls.popEl) || hudShadow.getElementById('agy-pop');
     if (!popEl || !hudHost.getBoundingClientRect) return;
     var rect = hudHost.getBoundingClientRect();
     var vw = window.innerWidth || 1200;
@@ -1631,6 +1697,17 @@
     hudWrap = hudShadow.getElementById('agy-wrap');
     var chipEl = hudShadow.getElementById('agy-chip');
     var popEl = hudShadow.getElementById('agy-pop');
+    var ringEl = hudShadow.getElementById('agy-ring');
+    hudEls = {
+      ring: ringEl,
+      ringSvg: (ringEl && ringEl.parentNode) ? ringEl.parentNode : null,
+      ctxText: hudShadow.getElementById('agy-ctx-text'),
+      midDot: hudShadow.querySelector ? hudShadow.querySelector('.mid-dot') : null,
+      spdText: hudShadow.getElementById('agy-spd-text'),
+      spdDot: hudShadow.getElementById('agy-spd-dot'),
+      popEl: popEl,
+      popBody: hudShadow.getElementById('agy-pop-body')
+    };
 
     if (chipEl) {
       chipEl.addEventListener('click', function(e) {
@@ -1702,7 +1779,8 @@
       renderHud();
       input.focus();
       if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
-        var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
+        var proto = input.tagName === 'INPUT' ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype;
+        var setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
         if (setter && setter.set) setter.set.call(input, '/compact');
         else input.value = '/compact';
         input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1747,21 +1825,34 @@
     return avail;
   }
 
+  function scheduleHudResize() {
+    if (hudResizeRaf) return;
+    var run = function() {
+      hudResizeRaf = 0;
+      if (!hudHost || !hudHost.isConnected) return;
+      measureHudAvailWidth();
+      if (hudExpanded) positionPopover();
+      renderHud();
+    };
+    if (!document.hidden && typeof window.requestAnimationFrame === 'function') {
+      hudResizeRaf = window.requestAnimationFrame(run);
+    } else {
+      hudResizeRaf = setTimeout(run, 16);
+    }
+  }
+
   function attachRowResizeObserver(row) {
     if (typeof ResizeObserver !== 'function' || !row) return;
     if (hudObservedRow === row && hudResizeObserver) return;
     try {
       if (hudResizeObserver) hudResizeObserver.disconnect();
       hudObservedRow = row;
-      hudResizeObserver = new ResizeObserver(function() {
-        measureHudAvailWidth();
-        renderHud();
-      });
+      hudResizeObserver = new ResizeObserver(scheduleHudResize);
       hudResizeObserver.observe(row);
     } catch (e) {}
   }
 
-  function ensureHudMounted() {
+  function ensureHudMounted(skipRender) {
     if (!hudEnabled) {
       if (hudHost && hudHost.parentNode) hudHost.parentNode.removeChild(hudHost);
       hudExpanded = false;
@@ -1778,7 +1869,7 @@
       isHorizontalFlexRow(hudHost.parentElement)
     ) {
       attachRowResizeObserver(hudHost.parentElement);
-      renderHud();
+      if (!skipRender) renderHud();
       return;
     }
 
@@ -1825,7 +1916,7 @@
       }
     } catch (e) {}
 
-    renderHud();
+    if (!skipRender) renderHud();
   }
 
   function scheduleHudRemount() {
@@ -1852,11 +1943,11 @@
     syncRouteChange();
     var m = pickActiveConversation(hudPayload);
     var anchorModel = inferAnchorModelInfo();
-    var ring = hudShadow.getElementById('agy-ring');
-    var ctxText = hudShadow.getElementById('agy-ctx-text');
-    var spdText = hudShadow.getElementById('agy-spd-text');
-    var spdDot = hudShadow.getElementById('agy-spd-dot');
-    var popBody = hudShadow.getElementById('agy-pop-body');
+    var ring = hudEls ? hudEls.ring : hudShadow.getElementById('agy-ring');
+    var ctxText = hudEls ? hudEls.ctxText : hudShadow.getElementById('agy-ctx-text');
+    var spdText = hudEls ? hudEls.spdText : hudShadow.getElementById('agy-spd-text');
+    var spdDot = hudEls ? hudEls.spdDot : hudShadow.getElementById('agy-spd-dot');
+    var popBody = hudEls ? hudEls.popBody : hudShadow.getElementById('agy-pop-body');
 
     var autoLimit = m ? (m.contextLimit || anchorModel.limit) : anchorModel.limit;
     var limit = hudCapOverride > 0 ? hudCapOverride : autoLimit;
@@ -1871,10 +1962,20 @@
     var mode = speedOnly
       ? (availWidth >= 140 ? 'full' : 'compact')
       : (availWidth >= 260 ? 'full' : (availWidth >= 165 ? 'compact' : (availWidth >= 78 ? 'ctx' : 'icon')));
-    var isWorking = detectDomWorking() || !!(m && m.isWorking);
-    var liveTps = (streamActive && streamLastTps)
+    var isWorking = computeIsWorking(m);
+    streamWasWorking = isWorking;
+    try { window.__agy_hud_working = isWorking; } catch (e) {}
+    if (isWorking) {
+      startStreamTimer();
+    } else if (streamActive || streamLastTps !== null) {
+      streamActive = false;
+      streamLastTps = null;
+      streamEmaTps = null;
+      streamEvents = [];
+    }
+    var liveTps = (isWorking && streamActive && streamLastTps)
       ? streamLastTps
-      : (m && m.currentTurnTps !== null && m.currentTurnTps !== undefined
+      : (isWorking && m && m.currentTurnTps !== null && m.currentTurnTps !== undefined
         ? (mode === 'compact' ? Math.round(m.currentTurnTps) : m.currentTurnTps)
         : null);
     var idleTps = m ? (m.lastTurnAvgTps || m.avgTps || m.lastTps) : null;
@@ -1890,7 +1991,7 @@
     if (chipRenderKey !== lastHudRenderKey) {
       lastHudRenderKey = chipRenderKey;
 
-      var ringSvg = ring && ring.parentNode ? ring.parentNode : null;
+      var ringSvg = hudEls ? hudEls.ringSvg : (ring && ring.parentNode ? ring.parentNode : null);
       if (ringSvg && ringSvg.style) {
         ringSvg.style.display = speedOnly ? 'none' : '';
       }
@@ -1903,7 +2004,7 @@
         ring.setAttribute('stroke-dashoffset', offset.toFixed(2));
       }
 
-      var midDot = hudShadow.querySelector ? hudShadow.querySelector('.mid-dot') : null;
+      var midDot = hudEls ? hudEls.midDot : (hudShadow.querySelector ? hudShadow.querySelector('.mid-dot') : null);
       var showSpd = speedOnly || (mode === 'full' || mode === 'compact');
 
       if (ctxText) {
@@ -2113,6 +2214,8 @@
     if (!hudVisHandler && typeof document.addEventListener === 'function') {
       hudVisHandler = function() {
         if (!document.hidden) {
+          cachedDarkTheme = null;
+          domWorkCache.ts = 0;
           domDirty = true;
           ensureHudMounted();
         }
@@ -2121,21 +2224,22 @@
     }
 
     if (!hudResizeHandler && window.addEventListener) {
-      hudResizeHandler = function() {
-        measureHudAvailWidth();
-        if (hudExpanded) positionPopover();
-        renderHud();
-      };
+      hudResizeHandler = scheduleHudResize;
       window.addEventListener('resize', hudResizeHandler);
     }
 
-    // 事件驱动监听主题切换（替代 3 秒轮询定时器）
+    // 事件驱动监听主题切换（替代轮询读取 getComputedStyle）
     if (!hudThemeObserver && typeof MutationObserver === 'function' && document.documentElement) {
       hudThemeObserver = new MutationObserver(function() {
-        renderHud();
+        var prev = cachedDarkTheme;
+        var next = detectDarkTheme(true);
+        if (next !== prev) renderHud();
       });
       try {
-        hudThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
+        hudThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+        if (document.body) {
+          hudThemeObserver.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+        }
       } catch (e) {}
     }
   }
@@ -2144,6 +2248,14 @@
     try { if (hudThemeObserver) { hudThemeObserver.disconnect(); hudThemeObserver = null; } } catch (e) {}
     stopStreamTimer();
     try { if (hudRemountTimer) { clearTimeout(hudRemountTimer); hudRemountTimer = null; } } catch (e) {}
+    try { if (hudStateCheckTimer) { clearTimeout(hudStateCheckTimer); hudStateCheckTimer = null; } } catch (e) {}
+    if (hudResizeRaf) {
+      try {
+        if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(hudResizeRaf);
+        clearTimeout(hudResizeRaf);
+      } catch (e) {}
+      hudResizeRaf = 0;
+    }
     try { if (hudResizeObserver) { hudResizeObserver.disconnect(); hudResizeObserver = null; hudObservedRow = null; } } catch (e) {}
     try { if (hudResizeHandler && window.removeEventListener) { window.removeEventListener('resize', hudResizeHandler); hudResizeHandler = null; } } catch (e) {}
     try { if (hudDocClickHandler) { document.removeEventListener('click', hudDocClickHandler); hudDocClickHandler = null; } } catch (e) {}
@@ -2156,10 +2268,14 @@
     hudHost = null;
     hudShadow = null;
     hudWrap = null;
+    hudEls = null;
+    cachedDarkTheme = null;
     hudAnchorBtn = null;
     hudExpanded = false;
     lastHudRenderKey = '';
     lastPopRenderKey = '';
+    resetStreamState();
+    try { delete window.__agy_hud_working; } catch (e) { window.__agy_hud_working = false; }
   }
 
   window.__agy_update_metrics = function(payload) {
@@ -2168,7 +2284,7 @@
     if (active && active.isWorking) {
       startStreamTimer();
     }
-    ensureHudMounted();
+    ensureHudMounted(true);
     renderHud();
   };
 
@@ -2176,7 +2292,7 @@
     Object.defineProperty(window, '__agy_hud_enabled', {
       configurable: true,
       get: function() { return hudEnabled; },
-      set: function(v) { hudEnabled = !!v; ensureHudMounted(); renderHud(); }
+      set: function(v) { hudEnabled = !!v; ensureHudMounted(true); renderHud(); }
     });
   } catch (e) {}
 
@@ -2184,17 +2300,25 @@
   var observer = new MutationObserver(function(mutations) {
     if (isRestoring) return;
     domDirty = true;
-    var sawChildList = false;
-    for (var m = 0; m < mutations.length; m++) {
-      if (mutations[m].type === 'characterData' || mutations[m].type === 'childList') {
-        recordStreamingMutation(mutations[m]);
+    if (hudEnabled) {
+      var sawChildList = false;
+      var sawStateHint = false;
+      for (var m = 0; m < mutations.length; m++) {
+        var mt = mutations[m].type;
+        if (mt === 'characterData' || mt === 'childList') {
+          recordStreamingMutation(mutations[m]);
+        }
+        if (mt === 'childList') { sawChildList = true; sawStateHint = true; }
+        else if (mt === 'attributes') { sawStateHint = true; }
       }
-      if (mutations[m].type === 'childList') sawChildList = true;
-    }
-    if (sawChildList && hudEnabled && (!hudHost || !hudHost.isConnected)) {
-      scheduleHudRemount();
+      if (sawChildList && (!hudHost || !hudHost.isConnected)) {
+        scheduleHudRemount();
+      } else if (sawStateHint && !hudStreamTimer) {
+        scheduleWorkingCheck();
+      }
     }
     if (window.__agy_zh_enabled === false) return;
+    var prevTouchedT = touchedText, prevTouchedA = touchedAttr, prevPending = pending.length - pendingHead;
     for (var i = 0; i < mutations.length; i++) {
       var mu = mutations[i];
       if (mu.type === 'attributes') {
@@ -2203,10 +2327,11 @@
         processTextNode(mu.target);
       } else if (mu.type === 'childList') {
         for (var j = 0; j < mu.addedNodes.length; j++) enqueue(mu.addedNodes[j]);
-        // 节点被移除时清掉记录，避免 Weak 引用语义混乱（可选，WeakSet 会自动回收）
       }
     }
-    syncStats();
+    if (touchedText !== prevTouchedT || touchedAttr !== prevTouchedA || (pending.length - pendingHead) !== prevPending) {
+      syncStats();
+    }
   });
 
   function observe() {
@@ -2263,11 +2388,12 @@
           observe();
           if (document.body) walkAndTranslate(document.body);
         } else {
-          // 保持 observer 运行以维持 HUD 流式测速与重挂，仅屏蔽还原期间的自触发
+          // 保持 observer 运行以维持 HUD 流式测速与重挂；用 takeRecords() 清空同步还原产生的微任务队列
           isRestoring = true;
           try {
             restored = restoreEnglish();
           } finally {
+            try { observer.takeRecords(); } catch (e) {}
             isRestoring = false;
           }
           textSeen = HAS_WEAKSET ? new WeakSet() : null;
@@ -2283,7 +2409,7 @@
     window.__agy_zh_flag = INIT_ZH ? (prevZhFlag !== null ? prevZhFlag : true) : false;
   } catch (e) { /* 环境不支持时退化为始终启用 */ }
 
-  // 供热升级与外部调用：断开监听并还原英文
+  // 供热升级与外部调用：断开监听、清理全局钩子并还原英文
   window.__agy_zh_uninstall = function () {
     try { observer.disconnect(); } catch (e) {}
     try { if (rescanTimer) { clearInterval(rescanTimer); rescanTimer = null; } } catch (e) {}
@@ -2293,7 +2419,11 @@
     if (pendingMap) pendingMap.clear();
     rescanWalker = null;
     destroyHud();
-    return restoreEnglish();
+    var count = restoreEnglish();
+    try { delete window.__agy_update_metrics; } catch (e) { window.__agy_update_metrics = undefined; }
+    try { delete window.__agy_dict; } catch (e) { window.__agy_dict = undefined; }
+    try { delete window.__agy_zh_stats; } catch (e) { window.__agy_zh_stats = undefined; }
+    return count;
   };
 
   // ====== 启动 ======
@@ -2306,6 +2436,8 @@
       textOrigins.forEach(function(_, node) {
         if (!node || !node.isConnected) textOrigins.delete(node);
       });
+      // 动态抬高水位，避免大页面常驻连接节点 >2000 时每次 rescan 重复全量遍历
+      pruneWatermark = Math.max(2000, textOrigins.size + 800);
     }
     if (attrOrigins) {
       attrOrigins.forEach(function(_, el) {
@@ -2314,22 +2446,24 @@
     }
   }
 
-  // 定时重扫：保证设置面板等动态渲染的内容被翻译
-  // 复用 processTextNode/processElementAttrs 并使用剪枝游标续扫，避免长对话超帧预算后反复从头空转。
+  // 定时重扫：纯 domDirty / 续扫游标驱动，页面无 DOM 变动时彻底零布局读取、零 TreeWalker 开销
   function rescan() {
     if (document.hidden) return;
-    ensureHudMounted();
+    var routeChanged = syncRouteChange();
+    var hudMissing = hudEnabled && (!hudHost || !hudHost.isConnected);
+    if (hudMissing || routeChanged || domDirty) {
+      ensureHudMounted();
+    }
     var now = Date.now();
-    if ((now - lastPruneAt) >= 30000 || (textOrigins && textOrigins.size > 2000)) {
+    var needPrune = (now - lastPruneAt) >= 30000 || (textOrigins && textOrigins.size > pruneWatermark && (now - lastPruneAt) >= 5000);
+    if (needPrune && ((textOrigins && textOrigins.size > 0) || (attrOrigins && attrOrigins.size > 0))) {
       lastPruneAt = now;
       pruneDetachedOrigins();
     }
     if (window.__agy_zh_enabled === false) return;
     if (!document.body) return;
-    // 仅在存在续扫任务、发生 DOM 变动或超过 15 秒兜底周期时才执行扫描，空闲时零耗
-    if (!rescanWalker && !domDirty && (now - lastRescanAt) < 15000) return;
+    if (!rescanWalker && !domDirty) return;
     domDirty = false;
-    lastRescanAt = now;
     var deadline = now + CFG.budgetMs;
     if (!rescanWalker || !rescanWalker.currentNode || !rescanWalker.currentNode.isConnected) {
       rescanWalker = createPrunedWalker(document.body);
@@ -2368,20 +2502,17 @@
   function boot() {
     if (!document.body) { setTimeout(boot, 50); return; }
     observe();
-    var repaired = 0;
     var startZh = window.__agy_zh_flag !== false;
     if (startZh) {
       walkAndTranslate(document.body);
-      repaired = repairCjkSpacing();
     }
-    cjkFixed = repaired;
+    cjkFixed = 0;
     if (INIT_HUD) initHud();
     syncStats();
-    if (repaired) console.log('[汉化] 已修复旧引擎遗留的词间空格: ' + repaired + ' 处');
-    // 启动兜底重扫（每 3 秒检查一次，无 DOM 变动时直接跳过）
+    // 启动兜底重扫（每 4 秒检查一次，无 DOM 变动时直接跳过，零布局与遍历开销）
     if (rescanTimer && typeof clearInterval === 'function') clearInterval(rescanTimer);
-    if (typeof setInterval === 'function') rescanTimer = setInterval(rescan, 3000);
-    console.log('[汉化] observer_plus v' + ENGINE_VERSION + ' 已激活｜词条 ' + dictKeys.length +
+    if (typeof setInterval === 'function') rescanTimer = setInterval(rescan, 4000);
+    console.log('[汉化] observer_plus v' + ENGINE_VERSION + ' 已激活｜词条 ' + dictCount +
                 '｜汉化 ' + startZh + '｜监测 ' + INIT_HUD);
   }
   if (document.readyState === 'loading') {

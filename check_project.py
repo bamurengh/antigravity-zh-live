@@ -138,6 +138,11 @@ def check_js():
     if not src.strip().endswith("(%%DICT%%);"):
         fail("observer_plus.js 结尾不符合 IIFE 契约 '(%%DICT%%);'")
 
+    if r"[\s$]" in src:
+        fail("observer_plus.js 存在错误的正则字符类 '[\\s$]'（应使用 '(?:\\s|$)'）")
+    else:
+        ok("observer_plus.js 动态正则边界写法校验通过")
+
     if not (ROOT / "uninstall.sh").exists():
         fail("缺少 uninstall.sh 卸载脚本")
     else:
@@ -219,8 +224,19 @@ def check_python():
 
 
 def check_incremental_parser():
+    import os
     sys.path.insert(0, str(ROOT))
+    import doctor
     import run_observer_plus as rop
+
+    assert rop.is_antigravity_page is doctor.is_antigravity_page, "is_antigravity_page 应由 doctor.py 单点提供"
+    assert rop.format_model_name("claude-opus-5-5-max") == "Claude Opus 5 5 (Max)"
+    assert rop.format_model_name("gemini-4-neon-minimal") == "Gemini 4 Neon (Minimal)"
+    assert rop.format_model_name("gemini-4-neon-xhigh") == "Gemini 4 Neon (xHigh)"
+    assert rop.infer_context_limit("Opus 4.5") == 200000
+    assert rop.infer_context_limit("Sonnet 4.5") == 200000
+    assert rop.infer_context_limit("Haiku 4.5") == 200000
+    assert rop.infer_context_limit("gemini-4-neon-high") == 512000
 
     cid = "11111111-2222-3333-4444-555555555555"
     rop._TRANSCRIPT_CACHE.pop(cid, None)
@@ -246,7 +262,19 @@ def check_incremental_parser():
         m1 = rop.parse_transcript_metrics(cid, tp)
         assert m1 and m1["contextTokens"] == 5000 and m1["totalOutputTokens"] == 200, f"m1 异常: {m1}"
 
-        # 追加第 2 轮（含半行测试）
+        # 回归验证：同字节数原位覆写（仅 mtime_ns 变化）也必须重新解析，不得沿用旧缓存
+        line2_same_len = line2.replace("4000", "4500")
+        assert len(line2_same_len) == len(line2)
+        old_st = tp.stat()
+        tp.write_text(line1 + line2_same_len, encoding="utf-8")
+        os.utime(tp, ns=(old_st.st_atime_ns, old_st.st_mtime_ns + 1_000_000))
+        m1_ov = rop.parse_transcript_metrics(cid, tp)
+        assert m1_ov and m1_ov["contextTokens"] == 5500, f"同字节覆写未重读: {m1_ov}"
+
+        # 恢复为 line1 + line2 并追加第 2 轮（含半行测试）
+        tp.write_text(line1 + line2, encoding="utf-8")
+        os.utime(tp, ns=(old_st.st_atime_ns, old_st.st_mtime_ns + 2_000_000))
+        _ = rop.parse_transcript_metrics(cid, tp)
         line3 = json.dumps({
             "source": "MODEL",
             "model": "gemini-4-neon-medium",
@@ -261,11 +289,37 @@ def check_incremental_parser():
             f.write(line3 + '{"partial": ')
         m2 = rop.parse_transcript_metrics(cid, tp)
         assert m2 and m2["contextTokens"] == 5700 and m2["totalOutputTokens"] == 500 and m2["modelSteps"] == 2, f"m2 异常: {m2}"
+        assert m2["rawIncomplete"] is False, f"最终模型回复不应标记为 rawIncomplete: {m2}"
+
+        # 回归验证：工具执行结果（GENERIC, source=MODEL, status=DONE 但无 token）不应误判为本轮已完结
+        line4 = json.dumps({
+            "type": "GENERIC",
+            "source": "MODEL",
+            "created_at": "2026-11-27T10:00:05Z",
+            "status": "DONE",
+        }) + "\n"
+        tp.write_text(line1 + line2 + line3 + line4, encoding="utf-8")
+        m3 = rop.parse_transcript_metrics(cid, tp)
+        assert m3 and m3["rawIncomplete"] is True, f"GENERIC 工具返回不应误判为最终回复: {m3}"
+
+        # 回归验证：轻量签名短路（无变化时不重复序列化 JSON）
+        p0, s0, _ = rop.build_metrics_if_changed(None, None)
+        assert p0 is not None
+        p1, s1, _ = rop.build_metrics_if_changed(None, s0)
+        assert p1 is None and s1 == s0
     rop._TRANSCRIPT_CACHE.pop(cid, None)
     assert rop.is_antigravity_page({"type": "page", "url": "http://127.0.0.1:12345/c/abc"})
     assert not rop.is_antigravity_page({"type": "page", "url": "devtools://devtools/bundled/inspector.html"})
     assert not rop.is_antigravity_page({"type": "page", "url": "about:blank"})
-    ok("transcript.jsonl 字节偏移增量解析 & CDP 目标过滤验证通过")
+
+    # 校验危险脚本的参数防呆
+    bash_bin = shutil.which("bash") or "/bin/bash"
+    ru = subprocess.run([bash_bin, str(ROOT / "uninstall.sh"), "--keep-dic"], capture_output=True, encoding="utf-8", errors="replace")
+    assert ru.returncode != 0 and "未知参数" in (ru.stdout + ru.stderr), f"uninstall.sh 应拒绝未知参数防止误删: rc={ru.returncode} out={ru.stdout!r} err={ru.stderr!r}"
+    rd = subprocess.run([bash_bin, str(ROOT / "deploy_to_launchagent.sh"), "--no-metrics", "--metrics-only"], capture_output=True, encoding="utf-8", errors="replace")
+    assert rd.returncode != 0 and "不能同时指定" in (rd.stdout + rd.stderr), f"deploy_to_launchagent.sh 应拒绝互斥参数: rc={rd.returncode} out={rd.stdout!r} err={rd.stderr!r}"
+
+    ok("transcript.jsonl 增量解析、签名短路、模型推断与脚本参数防呆验证通过")
 
 
 def check_readme_tree():

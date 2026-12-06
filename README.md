@@ -1,4 +1,4 @@
-# Antigravity 汉化工具（v0.3.10 · 适配 Antigravity 2.38.0）
+# Antigravity 汉化工具（v0.4.0 · 适配 Antigravity 2.38.0）
 
 轻量、安全、非侵入式的 Antigravity 界面实时汉化方案。不修改 Antigravity 任何安装文件，纯本地运行，仅通过本机 `127.0.0.1` CDP 调试接口注入 DOM 翻译脚本。
 
@@ -208,6 +208,14 @@ antigravity-zh-live/
 ---
 
 ## 更新日志
+
+### v0.4.0（2026-12-06）
+
+- **修复对话结束后小组件仍显示「工作中」与实时测速**：修复 React 复用权限/操作按钮节点时 `attrOrigins` 残留旧运行态 `aria-label` 导致的 DOM 运行态误判；重构为三态 DOM 检测（`working` / `idle` / `unknown`），前端明确检测到空闲时优先切回「上次平均」而不被后端日志兜底窗口覆盖，同时修正 `GENERIC` 工具返回记录的完结判定并新增 `120ms` 事件驱动运行态防抖检测。
+- **前端渲染与内存深度轻量化（`observer_plus.js`）**：修正 `tryCompactTime` 先触发布局读取再匹配正则导致的全页强制同步回流（Layout Thrashing）；`rescan()` 改为纯 `domDirty` 驱动（空闲期零布局读取、零全页重扫）并采用动态水位清理脱离节点；`recordStreamingMutation` 在空闲期直接跳过并排除输入框/弹窗区域，杜绝打字或开菜单误唤醒 `250ms` 定时器；`translatePhrase()` 增加严格模式早停、`tryTranslate()` 前置纯中文/无字母拦截与按需空白归一化；缓存 Shadow DOM 静态节点与主题状态、`rAF` 合批 resize、消除双重渲染、原地更新统计对象并释放原始 `DICT` 闭包引用。
+- **前端隐蔽缺陷修复与模型选择器加固**：修复 `restoreEnglish()` 未调用 `observer.takeRecords()` 导致的 `MutationObserver` 微任务竞态；修复 9 条动态正则边界字符类误写（`[\s$]` → `(?:\s|$)`）；同步更新 `textOrigins` 最新英文原文；移除过时的启动期全页 `repairCjkSpacing()` 遍历；优先通过 `[data-testid="model-selector-trigger"]` 精准锚定小组件并保护其内部多节点不走跨节点拆句改写；修复 `fillCompactCommand` 在 `INPUT` 上的 setter 异常；`__agy_zh_uninstall` 彻底清理全局钩子。
+- **守护进程与传输层降耗加固（`run_observer_plus.py` / `doctor.py`）**：指标推送改用轻量元数据签名短路（无变化零 `json.dumps`/SHA256）；后台轮询与 `/json/list` 刷新按活跃/空闲/窗口隐藏动态退避（最高 `8s` / `30s`），端口失效自动回收连接池；`MAX_CACHE_CONVS` 收敛至 `16` 并限制 `_STEP_END_TS` 上限；单点复用 `doctor.is_antigravity_page` 消除重复代码，修复同字节数覆写文件漏重读，补齐 `minimal`/`max` 档位与 `opus`/`sonnet`/`haiku` 窗口上限；修复 `MiniWS` 握手异常 socket 泄漏、`bytearray` 缓冲读、`TCP_NODELAY`、整体 `deadline` 超时保护与零拷贝 `sendall`；修复 `doctor.py` 覆盖率统计漏算纯中文已汉化文案/属性的问题。
+- **Shell 脚本防呆与能效核调度**：`deploy_to_launchagent.sh` 为 LaunchAgent plist 启用 `ProcessType=Background`、`LowPriorityIO`、`Nice=10`、`ThrottleInterval=5`，增加互斥参数校验、按需创建备份目录与残留进程兜底清理；`uninstall.sh` 拦截未知参数防止拼错 `--keep-dict` 误删词典；启停脚本改用短间隔轮询替代固定死等。
 
 ### v0.3.10（2026-12-04）
 

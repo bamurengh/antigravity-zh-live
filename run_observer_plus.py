@@ -32,23 +32,31 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
-from doctor import MiniWS, DEVTOOLS_PORT_FILE, DICT_FILE  # noqa: E402
+from doctor import MiniWS, DEVTOOLS_PORT_FILE, DICT_FILE, is_antigravity_page  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-APP_VERSION = "0.3.10"
+APP_VERSION = "0.4.0"
 POLL_INTERVAL = 6.0
 ACTIVE_POLL_INTERVAL = 0.8
-IDLE_POLL_INTERVAL = 2.4
-DEEP_IDLE_POLL_INTERVAL = 4.0
-PAGES_REFRESH_INTERVAL = 6.0
+IDLE_POLL_INTERVAL = 2.5
+DEEP_IDLE_POLL_INTERVAL = 5.0
+HIDDEN_IDLE_POLL_INTERVAL = 8.0
+ACTIVE_PAGES_REFRESH = 6.0
+IDLE_PAGES_REFRESH = 15.0
+DEEP_PAGES_REFRESH = 24.0
+HIDDEN_PAGES_REFRESH = 30.0
 BRAIN_DIR = Path.home() / ".gemini" / "antigravity" / "brain"
-MAX_CACHE_CONVS = 64
+MAX_CACHE_CONVS = 16
+MAX_STEP_END_ENTRIES = 1024
 MAX_LOG_BYTES = 2 * 1024 * 1024
 KEEP_LOG_BYTES = 512 * 1024
 
 # 模型上下文窗口容量上限（单点维护，同步注入到前端 observer_plus.js）
 MODEL_CONTEXT_LIMITS = [
     ["claude", 200000],
+    ["opus", 200000],
+    ["sonnet", 200000],
+    ["haiku", 200000],
     ["flash", 256000],
     ["gpt", 272000],
     ["neon", 512000],
@@ -58,6 +66,24 @@ CONTEXT_CAP_PRESETS = [0, 1000000, 512000, 272000, 256000, 200000]
 
 _TRANSCRIPT_CACHE = {}
 _STEP_END_TS = {}
+_EMPTY_PAYLOAD_JSON = '{"targetConvId":null,"primary":null,"candidates":[]}'
+_PROBE_EXPR = (
+    "(()=>{"
+    "var p=String(location.pathname||''),"
+    "m=p.match(/\\/c\\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i),"
+    "s=window.__agy_zh_stats||{};"
+    "return JSON.stringify({"
+    "engine:window.__agy_zh_injected?(s.engine||'observer'):null,"
+    "version:s.version||null,"
+    "dictSig:s.dictSig||null,"
+    "doc:String(performance.timeOrigin||0),"
+    "convId:m?m[1].toLowerCase():null,"
+    "hasHud:typeof window.__agy_update_metrics==='function',"
+    "hidden:!!document.hidden,"
+    "working:!!window.__agy_hud_working"
+    "});"
+    "})()"
+)
 
 
 # ============================================================
@@ -83,8 +109,7 @@ class WSPool:
         if item and item[0] == port:
             ws = item[1]
             try:
-                ws.sock.settimeout(timeout)
-                return ws.evaluate(expression)
+                return ws.evaluate(expression, timeout=timeout)
             except Exception:
                 self._drop(target_id)
         elif item:
@@ -92,7 +117,7 @@ class WSPool:
 
         ws = MiniWS("127.0.0.1", port, f"/devtools/page/{target_id}", timeout=timeout)
         try:
-            res = ws.evaluate(expression)
+            res = ws.evaluate(expression, timeout=timeout)
             self._conns[target_id] = (port, ws)
             return res
         except Exception:
@@ -142,24 +167,6 @@ def verify_cdp_server(port):
                 pass
 
 
-def is_antigravity_page(target):
-    """严格筛选 Antigravity 主界面页面，排除 DevTools、扩展与空白占位页。"""
-    if target.get("type") != "page":
-        return False
-    url = (target.get("url") or "").strip()
-    if not url:
-        return False
-    blocked_prefixes = ("data:", "about:", "devtools://", "chrome://", "chrome-extension://", "view-source:")
-    if url.startswith(blocked_prefixes):
-        return False
-    allowed_prefixes = ("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost", "app://", "vscode-file://", "file://")
-    if url.startswith(allowed_prefixes):
-        return True
-    # 兜底：若标题包含 Antigravity 也允许注入
-    title = target.get("title") or ""
-    return "Antigravity" in title
-
-
 def get_pages(port):
     conn = None
     try:
@@ -191,21 +198,8 @@ def probe(port, target_id):
     这里用 performance.timeOrigin 作为文档身份，它每次导航都会变。
     同时回传引擎版本，用于「引擎升级后自动替换」。
     """
-    expr = """(() => {
-        var pathname = String(location.pathname || '');
-        var m = pathname.match(/\\/c\\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
-        var convId = m ? m[1].toLowerCase() : null;
-        return JSON.stringify({
-            engine: window.__agy_zh_injected ? ((window.__agy_zh_stats || {}).engine || 'observer') : null,
-            version: (window.__agy_zh_stats || {}).version || null,
-            dictSig: (window.__agy_zh_stats || {}).dictSig || null,
-            doc: String(performance.timeOrigin || Date.now()),
-            convId: convId,
-            hasHud: typeof window.__agy_update_metrics === 'function'
-        });
-    })()"""
     try:
-        r = _WS_POOL.evaluate(port, target_id, expr, timeout=4)
+        r = _WS_POOL.evaluate(port, target_id, _PROBE_EXPR, timeout=4)
     except Exception:
         return None
     if isinstance(r, dict):
@@ -269,7 +263,7 @@ def format_model_name(model_id):
     parts = [p for p in str(model_id).split("-") if p]
     if not parts:
         return str(model_id)
-    efforts = {"low", "medium", "high", "xhigh"}
+    efforts = {"minimal", "low", "medium", "high", "xhigh", "max"}
     suffix = ""
     if len(parts) > 1 and parts[-1].lower() in efforts:
         eff = parts.pop().lower()
@@ -282,43 +276,49 @@ def format_model_name(model_id):
 
 def _slim_step(rec):
     """提取指标计算所需的最小数值与时间字段，绝不读取或缓存用户聊天正文。"""
-    stype = rec.get("type")
     source = rec.get("source")
     slim = {
-        "type": stype,
+        "type": rec.get("type"),
         "source": source,
         "ts": parse_iso_ts(rec.get("created_at")),
         "status": rec.get("status"),
     }
     if source == "MODEL" and ("input_tokens" in rec or "output_tokens" in rec):
         slim["is_model"] = True
-        slim["model"] = rec.get("model")
-        slim["input_tokens"] = rec.get("input_tokens")
-        slim["cache_read_tokens"] = rec.get("cache_read_tokens")
-        slim["output_tokens"] = rec.get("output_tokens")
-        slim["step_index"] = rec.get("step_index")
-        slim["has_tools"] = bool(rec.get("tool_calls")) or ("tool_calls" in (rec.get("truncated_fields") or []))
+        if rec.get("model"):
+            slim["model"] = rec["model"]
+        slim["input_tokens"] = rec.get("input_tokens") or 0
+        slim["cache_read_tokens"] = rec.get("cache_read_tokens") or 0
+        slim["output_tokens"] = rec.get("output_tokens") or 0
+        if "step_index" in rec:
+            slim["step_index"] = rec["step_index"]
+        if rec.get("tool_calls") or ("tool_calls" in (rec.get("truncated_fields") or ())):
+            slim["has_tools"] = True
     return slim
 
 
 def _prune_transcript_cache():
-    if len(_TRANSCRIPT_CACHE) <= MAX_CACHE_CONVS:
-        return
-    ordered = sorted(_TRANSCRIPT_CACHE.items(), key=lambda kv: kv[1].get("accessed", 0.0))
-    evict_ids = set(cid for cid, _ in ordered[: len(ordered) - MAX_CACHE_CONVS])
-    for cid in evict_ids:
-        _TRANSCRIPT_CACHE.pop(cid, None)
-    for key in list(_STEP_END_TS.keys()):
-        if key[0] in evict_ids:
+    if len(_TRANSCRIPT_CACHE) > MAX_CACHE_CONVS:
+        ordered = sorted(_TRANSCRIPT_CACHE.items(), key=lambda kv: kv[1].get("accessed", 0.0))
+        evict_ids = set(cid for cid, _ in ordered[: len(ordered) - MAX_CACHE_CONVS])
+        for cid in evict_ids:
+            _TRANSCRIPT_CACHE.pop(cid, None)
+        for key in list(_STEP_END_TS.keys()):
+            if key[0] in evict_ids:
+                _STEP_END_TS.pop(key, None)
+    if len(_STEP_END_TS) > MAX_STEP_END_ENTRIES:
+        excess = len(_STEP_END_TS) - MAX_STEP_END_ENTRIES
+        for key in list(_STEP_END_TS.keys())[:excess]:
             _STEP_END_TS.pop(key, None)
 
 
-def parse_transcript_metrics(conv_id, transcript_path):
+def parse_transcript_metrics(conv_id, transcript_path, st=None):
     """按字节偏移增量解析单个会话的 transcript.jsonl，返回上下文占用与 Token 生成速度指标。"""
-    try:
-        st = transcript_path.stat()
-    except OSError:
-        return None
+    if st is None:
+        try:
+            st = transcript_path.stat()
+        except OSError:
+            return None
 
     now_ts = time.time()
     cached = _TRANSCRIPT_CACHE.get(conv_id)
@@ -327,7 +327,8 @@ def parse_transcript_metrics(conv_id, transcript_path):
         return cached["metrics"]
 
     start_offset = 0
-    if cached and cached.get("inode") == st.st_ino and st.st_size >= cached.get("offset", 0):
+    # 仅在同 inode 且文件严格增长（含上次半行补全）时增量续读；同字节数覆写或截断则全量重读
+    if cached and cached.get("inode") == st.st_ino and st.st_size > cached.get("offset", 0):
         steps = cached.get("steps")
         if steps is None:
             steps = []
@@ -559,7 +560,12 @@ def parse_transcript_metrics(conv_id, transcript_path):
 
         last_rec = steps[-1] if steps else {}
         last_has_tools = bool(last_rec.get("has_tools"))
-        is_final_reply = (last_rec.get("source") == "MODEL" and last_rec.get("status") == "DONE" and not last_has_tools)
+        is_final_reply = (
+            bool(last_rec.get("is_model"))
+            and last_rec.get("source") == "MODEL"
+            and last_rec.get("status") == "DONE"
+            and not last_has_tools
+        )
         raw_incomplete = not is_final_reply
 
         last_turn_e2e_tps = None
@@ -612,36 +618,64 @@ def parse_transcript_metrics(conv_id, transcript_path):
     return metrics
 
 
-def build_metrics_payload(target_conv_id=None):
-    """仅精确解析当前路由对应的单个会话指标，零多余目录扫描与历史会话解析。
+def build_metrics_if_changed(target_conv_id=None, prev_sig=None):
+    """按轻量元数据签名短路构建指标载荷：无变化时零 dict 拷贝、零 JSON 序列化、零 SHA256。
 
-    关键约束：绝不把其它会话的数据伪装成当前会话的 primary。
-    - 当 target_conv_id 为空（新建空白对话页）时，直接零磁盘 I/O 返回空 payload；
-    - 当 target_conv_id 有值时，仅增量解析该会话的 transcript.jsonl。
+    返回 (payload_json_or_None, new_sig, is_working)。
     """
     norm_target = target_conv_id.lower() if (target_conv_id and _UUID_RE.match(target_conv_id)) else None
-    if not norm_target or not BRAIN_DIR.exists():
-        return json.dumps({
+    if not norm_target:
+        sig = (None, 0, 0, False)
+        if sig == prev_sig:
+            return None, sig, False
+        return _EMPTY_PAYLOAD_JSON, sig, False
+
+    tp = BRAIN_DIR / norm_target / ".system_generated" / "logs" / "transcript.jsonl"
+    try:
+        st = tp.stat()
+    except OSError:
+        sig = (norm_target, 0, 0, False)
+        if sig == prev_sig:
+            return None, sig, False
+        payload = json.dumps({
             "targetConvId": norm_target,
             "primary": None,
             "candidates": [],
         }, ensure_ascii=False, separators=(",", ":"))
+        return payload, sig, False
 
-    tp = BRAIN_DIR / norm_target / ".system_generated" / "logs" / "transcript.jsonl"
-    target_metrics = None
-    if tp.exists():
-        m = parse_transcript_metrics(norm_target, tp)
-        if m:
-            m_copy = dict(m)
-            # 仅当日志最后一条未完结（如正在调工具或等待模型回复）且 120s 内有更新时，兜底判定为工作中
-            m_copy["isWorking"] = bool(m_copy.get("rawIncomplete") and (time.time() - m_copy.get("mtimeSec", 0)) < 120)
-            target_metrics = m_copy
+    m = parse_transcript_metrics(norm_target, tp, st=st)
+    if not m:
+        sig = (norm_target, st.st_mtime_ns, st.st_size, False)
+        if sig == prev_sig:
+            return None, sig, False
+        payload = json.dumps({
+            "targetConvId": norm_target,
+            "primary": None,
+            "candidates": [],
+        }, ensure_ascii=False, separators=(",", ":"))
+        return payload, sig, False
 
-    return json.dumps({
+    # 仅当日志最后一条未完结（如正在调工具或等待模型回复）且 45s 内有更新时，兜底判定为工作中
+    is_working = bool(m.get("rawIncomplete") and (time.time() - m.get("mtimeSec", 0)) < 45)
+    sig = (norm_target, st.st_mtime_ns, st.st_size, is_working)
+    if sig == prev_sig:
+        return None, sig, is_working
+
+    m_copy = dict(m)
+    m_copy["isWorking"] = is_working
+    payload = json.dumps({
         "targetConvId": norm_target,
-        "primary": target_metrics,
-        "candidates": [target_metrics] if target_metrics else [],
+        "primary": m_copy,
+        "candidates": [m_copy],
     }, ensure_ascii=False, separators=(",", ":"))
+    return payload, sig, is_working
+
+
+def build_metrics_payload(target_conv_id=None):
+    """兼容接口：精确解析并返回当前路由对应的单个会话指标 JSON。"""
+    payload, _, _ = build_metrics_if_changed(target_conv_id, prev_sig=None)
+    return payload
 
 
 def push_metrics(port, target_id, payload_json):
@@ -909,18 +943,36 @@ def main():
                     last_port = port
                     last_active_at = now_ts
 
-                # 节流拉取 /json/list：已有页面缓存且 <10s 时复用，减少无谓 HTTP 短连接
-                if not cached_pages or (now_ts - last_pages_at) >= PAGES_REFRESH_INTERVAL:
+                # 动态节流拉取 /json/list：空闲/隐藏时逐步放宽周期，大幅减少本机 TCP 短连接
+                idle_elapsed = now_ts - last_active_at
+                if idle_elapsed < 12.0:
+                    pages_interval = ACTIVE_PAGES_REFRESH
+                elif idle_elapsed < 40.0:
+                    pages_interval = IDLE_PAGES_REFRESH
+                elif idle_elapsed < 180.0:
+                    pages_interval = DEEP_PAGES_REFRESH
+                else:
+                    pages_interval = HIDDEN_PAGES_REFRESH
+
+                if not cached_pages or (now_ts - last_pages_at) >= pages_interval:
                     cached_pages = get_pages(port)
                     last_pages_at = now_ts
+                    if not cached_pages and not verify_cdp_server(port):
+                        say("⏸  Antigravity 调试端口已关闭，等待重新启动…")
+                        doc_ids.clear()
+                        last_metrics_sig.clear()
+                        _WS_POOL.clear()
+                        cached_pages = []
+                        last_pages_at = 0.0
+                        last_port = None
+                        time.sleep(POLL_INTERVAL)
+                        continue
 
                 valid_tids = []
                 any_activity = False
                 any_probe_failed = False
+                all_hidden = True
                 for t in cached_pages:
-                    url = t.get("url") or ""
-                    if url.startswith("data:") or url == "about:blank":
-                        continue
                     tid = t["id"]
                     valid_tids.append(tid)
                     title = (t.get("title") or "未知页面")[:47]
@@ -928,7 +980,12 @@ def main():
                     info = probe(port, tid)
                     if info is None:
                         any_probe_failed = True
+                        all_hidden = False
                         continue                      # 页面瞬时不响应，下轮强制刷新列表重试
+                    if not info.get("hidden"):
+                        all_hidden = False
+                    if info.get("working"):
+                        any_activity = True
                     doc = info.get("doc")
                     cur_ver = info.get("version")
                     cur_dict_sig = info.get("dictSig")
@@ -937,16 +994,18 @@ def main():
                     # 同一文档 + 引擎在跑 + 版本与词典签名一致 → 仅按需增量推送上下文与速度指标
                     if info.get("engine") and doc_ids.get(tid) == doc and same_bundle:
                         if not args.no_metrics and info.get("hasHud"):
+                            # 页面最小化/隐藏且未运行中时跳过磁盘 stat 与指标推送，进一步降功耗
+                            if info.get("hidden") and not info.get("working"):
+                                continue
                             try:
-                                payload_json = build_metrics_payload(info.get("convId"))
-                                if payload_json:
-                                    if '"isWorking":true' in payload_json:
-                                        any_activity = True
-                                    sig = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()[:16]
-                                    if last_metrics_sig.get(tid) != sig:
-                                        push_metrics(port, tid, payload_json)
-                                        last_metrics_sig[tid] = sig
-                                        any_activity = True
+                                prev_sig = last_metrics_sig.get(tid)
+                                payload_json, new_sig, is_working = build_metrics_if_changed(info.get("convId"), prev_sig)
+                                if is_working:
+                                    any_activity = True
+                                if payload_json is not None:
+                                    push_metrics(port, tid, payload_json)
+                                    last_metrics_sig[tid] = new_sig
+                                    any_activity = True
                             except Exception:
                                 any_probe_failed = True
                         continue
@@ -966,10 +1025,10 @@ def main():
                             say(f"✅ 已注入增强汉化: {title}")
                         if not args.no_metrics:
                             try:
-                                payload_json = build_metrics_payload(info.get("convId"))
-                                if payload_json:
+                                payload_json, new_sig, _ = build_metrics_if_changed(info.get("convId"), None)
+                                if payload_json is not None:
                                     push_metrics(port, tid, payload_json)
-                                    last_metrics_sig[tid] = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()[:16]
+                                    last_metrics_sig[tid] = new_sig
                             except Exception:
                                 pass
                     except Exception as e:
@@ -978,7 +1037,12 @@ def main():
 
                 if any_probe_failed:
                     last_pages_at = 0.0
-                _WS_POOL.retain(valid_tids)
+                active_set = set(valid_tids)
+                _WS_POOL.retain(active_set)
+                for stale_tid in list(doc_ids.keys()):
+                    if stale_tid not in active_set:
+                        doc_ids.pop(stale_tid, None)
+                        last_metrics_sig.pop(stale_tid, None)
                 if any_activity:
                     last_active_at = time.time()
 
@@ -988,10 +1052,14 @@ def main():
                 idle_for = time.time() - last_active_at
                 if idle_for < 12.0:
                     sleep_sec = ACTIVE_POLL_INTERVAL
-                elif idle_for < 35.0:
+                elif all_hidden and cached_pages:
+                    sleep_sec = HIDDEN_IDLE_POLL_INTERVAL
+                elif idle_for < 40.0:
                     sleep_sec = IDLE_POLL_INTERVAL
-                else:
+                elif idle_for < 180.0:
                     sleep_sec = DEEP_IDLE_POLL_INTERVAL
+                else:
+                    sleep_sec = HIDDEN_IDLE_POLL_INTERVAL
                 time.sleep(sleep_sec)
 
             except KeyboardInterrupt:

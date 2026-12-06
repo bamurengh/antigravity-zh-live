@@ -30,6 +30,7 @@ import re
 import socket
 import struct
 import sys
+import time
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
@@ -86,36 +87,71 @@ class Report:
 # ============================================================
 
 class MiniWS:
+    MAX_HANDSHAKE_BYTES = 64 * 1024
+    MAX_FRAME_BYTES = 32 * 1024 * 1024
+
     def __init__(self, host, port, path, timeout=6):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.settimeout(timeout)
-        self.sock.connect((host, port))
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        req = (
-            f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\n"
-            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
-        )
-        self.sock.sendall(req.encode("ascii"))
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise ConnectionError("握手期间连接被关闭")
-            buf += chunk
-        status = buf.split(b"\r\n")[0]
-        if b"101" not in status:
-            raise ConnectionError(f"WebSocket 握手失败: {status.decode(errors='replace')}")
-        self._buf = buf.split(b"\r\n\r\n", 1)[1]
-        self._seq = 0
+        try:
+            try:
+                self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+            self.sock.settimeout(timeout)
+            self.sock.connect((host, port))
+            key = base64.b64encode(os.urandom(16)).decode("ascii")
+            req = (
+                f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\n"
+                "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            )
+            self.sock.sendall(req.encode("ascii"))
+            buf = bytearray()
+            deadline = time.monotonic() + timeout
+            while True:
+                sep = buf.find(b"\r\n\r\n")
+                if sep != -1:
+                    break
+                if len(buf) > self.MAX_HANDSHAKE_BYTES:
+                    raise ConnectionError("WebSocket 握手响应头过大")
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise socket.timeout("WebSocket 握手超时")
+                self.sock.settimeout(rem)
+                chunk = self.sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("握手期间连接被关闭")
+                buf.extend(chunk)
+            header = bytes(buf[:sep])
+            status = header.split(b"\r\n", 1)[0]
+            if b"101" not in status:
+                raise ConnectionError(f"WebSocket 握手失败: {status.decode(errors='replace')}")
+            self.sock.settimeout(timeout)
+            self._timeout = timeout
+            self._buf = bytearray(buf[sep + 4:])
+            self._seq = 0
+        except Exception:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+            raise
 
-    def _read(self, n):
+    def _read(self, n, deadline=None):
+        if n == 0:
+            return b""
         while len(self._buf) < n:
-            chunk = self.sock.recv(max(4096, n - len(self._buf)))
+            if deadline is not None:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise socket.timeout("WebSocket 读取超时")
+                self.sock.settimeout(rem)
+            chunk = self.sock.recv(max(4096, min(65536, n - len(self._buf))))
             if not chunk:
                 raise ConnectionError("连接已断开")
-            self._buf += chunk
-        out, self._buf = self._buf[:n], self._buf[n:]
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
         return out
 
     @staticmethod
@@ -142,27 +178,29 @@ class MiniWS:
         frame.extend(mask)
         if n:
             frame.extend(self._mask_bytes(data, mask))
-        self.sock.sendall(bytes(frame))
+        self.sock.sendall(frame)
 
     def send(self, text):
         self._send_frame(0x1, text.encode("utf-8"))
 
-    def recv_text(self):
+    def recv_text(self, deadline=None):
         """收完整的一条文本消息：规范回显 ping→pong，拼接分片，真正跳过二进制消息。"""
         payload = bytearray()
         in_binary = False
         while True:
-            b0, b1 = self._read(2)
+            b0, b1 = self._read(2, deadline)
             fin = b0 & 0x80
             opcode = b0 & 0x0F
             masked = b1 & 0x80
             length = b1 & 0x7F
             if length == 126:
-                length = struct.unpack(">H", self._read(2))[0]
+                length = struct.unpack(">H", self._read(2, deadline))[0]
             elif length == 127:
-                length = struct.unpack(">Q", self._read(8))[0]
-            mask = self._read(4) if masked else None
-            data = self._read(length)
+                length = struct.unpack(">Q", self._read(8, deadline))[0]
+            if length > self.MAX_FRAME_BYTES:
+                raise ConnectionError(f"WebSocket 单帧超过上限 ({length} 字节)")
+            mask = self._read(4, deadline) if masked else None
+            data = self._read(length, deadline)
             if mask and data:
                 data = self._mask_bytes(data, mask)
             if opcode == 0x9:                      # ping → 按 RFC 6455 回显载荷的 pong
@@ -184,22 +222,30 @@ class MiniWS:
                     if fin:
                         in_binary = False
                     continue
+                if len(payload) + len(data) > self.MAX_FRAME_BYTES:
+                    raise ConnectionError("WebSocket 分片消息超过上限")
                 payload.extend(data)
             else:
                 continue
             if fin:
                 return payload.decode("utf-8", errors="replace")
 
-    def evaluate(self, expression):
+    def evaluate(self, expression, timeout=None):
+        eff_timeout = self.sock.gettimeout() if timeout is None else timeout
+        if eff_timeout is None:
+            eff_timeout = self._timeout
+        deadline = (time.monotonic() + eff_timeout) if eff_timeout else None
+        if eff_timeout:
+            self.sock.settimeout(eff_timeout)
         self._seq += 1
         req_id = self._seq
         self.send(json.dumps({
             "id": req_id, "method": "Runtime.evaluate",
             "params": {"expression": expression, "returnByValue": True, "awaitPromise": False},
         }))
-        # 只等到 id==req_id 的那条响应；忽略 CDP 事件
+        # 只等到 id==req_id 的那条响应；忽略 CDP 事件，并受整体 deadline 约束避免事件洪峰导致永不返回
         while True:
-            raw = self.recv_text()
+            raw = self.recv_text(deadline)
             if raw is None:
                 raise ConnectionError("页面在返回结果前关闭了连接")
             try:
@@ -240,7 +286,8 @@ def check_environment(rep):
 
     # 脚本目录可读性（TCC 最常挡的就是 Downloads / Desktop / Documents）
     try:
-        _ = DICT_FILE.read_bytes()
+        with open(DICT_FILE, "rb") as f:
+            f.read(1)
         rep.add("ok", "脚本目录可读", f"{SCRIPT_DIR}")
     except PermissionError as e:
         rep.add("fail", f"脚本目录不可读：{SCRIPT_DIR}",
@@ -249,8 +296,8 @@ def check_environment(rep):
                     "\"can't open file ...: [Errno 1] Operation not permitted\"。\n"
                     "原因：由「快捷指令 / LaunchAgent / 后台守护」拉起进程时，"
                     "Downloads 目录属于受保护位置。\n"
-                    "修复：给发起方（快捷指令 App、终端.app 或对应的 LaunchAgent 可执行文件）"
-                    "授予「完全磁盘访问权限」，或将本项目移到 ~/Library/Application Support/ 等非受保护目录。")
+                    "修复：运行 bash deploy_to_launchagent.sh 部署到 ~/.antigravity-zh（非受保护目录），"
+                    "或给发起方（终端.app 等）授予「完全磁盘访问权限」。")
     except OSError as e:
         rep.add("warn", "脚本目录读取异常", str(e))
 
@@ -285,7 +332,7 @@ def read_port_file(rep):
     if not DEVTOOLS_PORT_FILE.exists():
         rep.add("warn", "DevToolsActivePort 不存在",
                 detail=str(DEVTOOLS_PORT_FILE),
-                fix="Antigravity 未运行，或未开启调试端口。先正常启动 Antigravity。")
+                fix="Antigravity 未运行，或未开启调试端口。2.34+ 请双击「启动Antigravity（汉化）.command」启动（带 --remote-debugging-port=0）。")
         return None
     try:
         text = DEVTOOLS_PORT_FILE.read_text().strip()
@@ -504,25 +551,30 @@ def check_coverage(rep, ws):
           const cn = [], en = [];
           const seenCn = new Set(), seenEn = new Set();
           const ATTRS = ['placeholder','title','aria-label','data-tooltip'];
+          const PRUNE_SEL = '#__agy_metrics_host, code, pre, svg, script, style, kbd, samp, [class*="language-"]';
+          const SKIP_TEXT_SEL = '#__agy_metrics_host, code, pre, svg, textarea, [contenteditable="true"], [class*="language-"]';
           let attrTotal = 0, attrCn = 0;
           const attrEn = [];
+          const seenAttrEn = new Set();
           for (const a of ATTRS) {
             for (const el of document.querySelectorAll('[' + a + ']')) {
+              if (el.id === '__agy_metrics_host' || (el.closest && el.closest(PRUNE_SEL))) continue;
               const v = (el.getAttribute(a) || '').trim();
-              if (!v || !/[A-Za-z]/.test(v)) continue;
+              if (!v || v.length < 2 || !/[A-Za-z\\u4e00-\\u9fa5]/.test(v)) continue;
               attrTotal++;
               if (/[\\u4e00-\\u9fa5]/.test(v)) attrCn++;
-              else if (!seenEn.has(v)) { seenEn.add(v); attrEn.push(v.slice(0, 48)); }
+              else if (!seenAttrEn.has(v)) { seenAttrEn.add(v); attrEn.push(v.slice(0, 48)); }
             }
           }
-          const SKIP = { SCRIPT:1, STYLE:1, CODE:1, PRE:1, TEXTAREA:1, SVG:1, KBD:1, SAMP:1 };
-          for (const el of document.querySelectorAll('*')) {
+          const SKIP = { SCRIPT:1, STYLE:1, CODE:1, PRE:1, TEXTAREA:1, SVG:1, INPUT:1, SELECT:1, OPTION:1, KBD:1, SAMP:1 };
+          const allEls = document.querySelectorAll('*');
+          for (const el of allEls) {
             if (SKIP[el.tagName] || el.isContentEditable) continue;
-            if (el.id === '__agy_metrics_host' || (el.closest && el.closest('#__agy_metrics_host, code, pre, svg, textarea, [contenteditable="true"], [class*="language-"]'))) continue;
+            if (el.id === '__agy_metrics_host' || (el.closest && el.closest(SKIP_TEXT_SEL))) continue;
             for (const n of el.childNodes) {
               if (n.nodeType !== 3) continue;
               const t = (n.textContent || '').trim();
-              if (!t || t.length < 2 || !/[A-Za-z]/.test(t)) continue;
+              if (!t || t.length < 2 || !/[A-Za-z\\u4e00-\\u9fa5]/.test(t)) continue;
               if (/[\\u4e00-\\u9fa5]/.test(t)) { if (!seenCn.has(t)) { seenCn.add(t); cn.push(t.slice(0,48)); } }
               else if (!seenEn.has(t)) { seenEn.add(t); en.push(t.slice(0,48)); }
             }
@@ -530,7 +582,7 @@ def check_coverage(rep, ws):
           return JSON.stringify({cn: cn.length, en: en.length, enSamples: en.slice(0, 60),
                                  cnSamples: cn.slice(0, 60),
                                  attrTotal: attrTotal, attrCn: attrCn, attrEn: attrEn.slice(0, 15),
-                                 totalElements: document.querySelectorAll('*').length});
+                                 totalElements: allEls.length});
         })()""")
     except Exception as e:
         rep.add("warn", "覆盖率采样失败", f"{type(e).__name__}: {e}")
@@ -545,11 +597,11 @@ def check_coverage(rep, ws):
     ui_pct = (100.0 * len(ui_cn) / ui_total) if ui_total else 0.0
 
     level = "ok" if pct >= 70 else ("warn" if pct >= 40 else "fail")
-    rep.add(level, f"全部英文串覆盖率 {pct:.1f}%（中文 {cov['cn']} / 英文 {cov['en']}）",
-            f"页面元素总数 {cov['totalElements']}｜其中代码/路径/数据 {len(other)} 条不计入 UI")
+    rep.add(level, f"去重文本覆盖率 {pct:.1f}%（中文 {cov['cn']} / 英文 {cov['en']}）",
+            f"页面元素总数 {cov['totalElements']}｜样例中代码/路径/数据 {len(other)} 条不计入 UI")
     if ui_total:
         lv = "ok" if ui_pct >= 70 else ("warn" if ui_pct >= 40 else "fail")
-        rep.add(lv, f"纯 UI 文案覆盖率 {ui_pct:.1f}%（中文 {len(ui_cn)} / 仍英文 {len(ui_en)}）")
+        rep.add(lv, f"采样 UI 文案覆盖率 {ui_pct:.1f}%（中文 {len(ui_cn)} / 仍英文 {len(ui_en)}）")
     if cov["attrTotal"]:
         apct = 100.0 * cov["attrCn"] / cov["attrTotal"]
         rep.add("ok" if apct >= 70 else "warn",

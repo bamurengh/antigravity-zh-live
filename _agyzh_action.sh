@@ -16,7 +16,8 @@ MODE="$ACTION"
 if [ ! -f "$HERE/agyzh.sh" ]; then
   echo "❌ 找不到 agyzh.sh（应与本文件在同一目录）"
   echo "   目录: $HERE"
-  read -n 1 -s -r -p "按任意键关闭…"; exit 1
+  if [ -t 0 ]; then read -n 1 -s -r -p "按任意键关闭…"; echo; fi
+  exit 1
 fi
 
 bash "$HERE/agyzh.sh" "$MODE"

@@ -26,13 +26,31 @@ UID_NUM="$(id -u)"
 STATE_FILE="$(cd "$(dirname "$0")" && pwd)/.agyzh-state"   # on / off
 
 read_state() {
-  if [ -f "$STATE_FILE" ]; then cat "$STATE_FILE"; else
+  if [ -f "$STATE_FILE" ]; then
+    tr -d '[:space:]' < "$STATE_FILE"
+  else
     # 没记录过：以进程是否存在推断
     pgrep -f "$PROC_PATTERN" >/dev/null 2>&1 && echo "on" || echo "off"
   fi
 }
 
 agent_running() { pgrep -f "$PROC_PATTERN" >/dev/null 2>&1; }
+
+wait_agent_stop() {
+  for _ in $(seq 1 15); do
+    agent_running || return 0
+    sleep 0.2
+  done
+  return 1
+}
+
+wait_agent_start() {
+  for _ in $(seq 1 15); do
+    agent_running && return 0
+    sleep 0.2
+  done
+  return 1
+}
 
 case "$MODE" in
   toggle)
@@ -45,10 +63,9 @@ case "$MODE" in
     echo "▶ 切到英文"
     if agent_running; then
       launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
-      sleep 1
-      if agent_running; then
+      if ! wait_agent_stop; then
         pkill -f "$PROC_PATTERN" 2>/dev/null || true
-        sleep 1
+        wait_agent_stop || true
       fi
       if agent_running; then
         echo "  ⚠️ 后台进程未能完全停止，请手动结束 run_observer_plus.py 进程后再重试。"
@@ -75,7 +92,7 @@ case "$MODE" in
     fi
 
     launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
-    sleep 1
+    wait_agent_stop || true
     ERR="$(mktemp)"
     trap 'rm -f "${ERR:-}"' EXIT
     if launchctl bootstrap "gui/$UID_NUM" "$PLIST" 2>"$ERR" \
@@ -83,11 +100,10 @@ case "$MODE" in
        || launchctl kickstart "gui/$UID_NUM/$LABEL" 2>>"$ERR"; then
       :
     fi
-    sleep 3
 
-    if agent_running; then
+    if wait_agent_start; then
       echo "on" > "$STATE_FILE"
-      echo "  ✓ 已恢复自动注入（后台每 3 秒检查一次页面）"
+      echo "  ✓ 已恢复自动注入（后台已按动态退避策略运行）"
       echo
       echo "  请刷新一次页面（Cmd+R）→ 整页按最新词典重翻为中文。"
     else
@@ -113,7 +129,8 @@ case "$MODE" in
       echo "  ⚠️ 两者不一致：可能是 launchctl 被系统拦住。重新双击对应按钮，或看 AGY 日志。"
     fi
     if [ -f "$AGY_DIR/dict.json" ]; then
-      N=$(python3 - "$AGY_DIR/dict.json" <<'PY' 2>/dev/null || echo "?"
+      PY_BIN="$(command -v python3 2>/dev/null || echo /usr/bin/python3)"
+      N=$("$PY_BIN" - "$AGY_DIR/dict.json" <<'PY' 2>/dev/null || echo "?"
 import json, sys
 from pathlib import Path
 d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))

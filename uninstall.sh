@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Antigravity 汉化 v0.3.10 — 一键完整卸载脚本
+# Antigravity 汉化 v0.4.0 — 一键完整卸载脚本
 # ==========================================
 # 用法:
 #   bash uninstall.sh               # 完整卸载（默认）
@@ -22,6 +22,11 @@ for arg in "$@"; do
       echo "  --keep-dict  卸载前将已部署的 dict.json 备份到桌面"
       exit 0
       ;;
+    *)
+      echo "❌ 未知参数: ${arg}（为防误删，已取消卸载）"
+      echo "用法: bash uninstall.sh [--keep-dict]"
+      exit 1
+      ;;
   esac
 done
 
@@ -37,9 +42,20 @@ if [ "$KEEP_DICT" -eq 1 ] && [ -f "$DST/dict.json" ]; then
 fi
 
 # 2) 停止并注销 LaunchAgent
-if launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || pgrep -f "antigravity-zh/run_observer_plus\.py" >/dev/null 2>&1; then
+PROC_PATTERN="antigravity-zh/run_observer_plus\.py"
+if launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || pgrep -f "$PROC_PATTERN" >/dev/null 2>&1; then
   launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
-  pkill -f "antigravity-zh/run_observer_plus\.py" 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    pgrep -f "$PROC_PATTERN" >/dev/null 2>&1 || break
+    sleep 0.2
+  done
+  if pgrep -f "$PROC_PATTERN" >/dev/null 2>&1; then
+    pkill -f "$PROC_PATTERN" 2>/dev/null || true
+    for _ in $(seq 1 10); do
+      pgrep -f "$PROC_PATTERN" >/dev/null 2>&1 || break
+      sleep 0.2
+    done
+  fi
   echo " ✓ 已停止后台守护进程与 LaunchAgent"
 else
   echo " · 后台守护进程未运行"

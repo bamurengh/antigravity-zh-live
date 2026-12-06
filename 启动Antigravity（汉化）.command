@@ -13,7 +13,7 @@ APP="Antigravity"
 PORT_FILE="$HOME/Library/Application Support/Antigravity/DevToolsActivePort"
 
 if pgrep -x "$APP" >/dev/null 2>&1; then
-  if pgrep -fl "Antigravity\.app/Contents/MacOS/Antigravity .*--remote-debugging-port" >/dev/null 2>&1; then
+  if [ -s "$PORT_FILE" ] && pgrep -f "Antigravity\.app/Contents/MacOS/Antigravity .*--remote-debugging-port" >/dev/null 2>&1; then
     echo "✓ Antigravity 已在汉化模式下运行，无需重启。"
     exit 0
   fi
@@ -37,9 +37,9 @@ fi
 echo "▶ 以汉化模式启动 Antigravity…"
 open -a "$APP" --args --remote-debugging-port=0
 
-for _ in $(seq 1 20); do
+for _ in $(seq 1 40); do
   [ -s "$PORT_FILE" ] && break
-  sleep 1
+  sleep 0.5
 done
 if [ -s "$PORT_FILE" ]; then
   echo "✅ 调试端口已开启，后台注入器会在几秒内自动完成汉化。"

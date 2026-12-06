@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Antigravity 汉化 v0.3.10 — 一键安装 / 同步部署到 LaunchAgent
+# Antigravity 汉化 v0.4.0 — 一键安装 / 同步部署到 LaunchAgent
 # ==============================================================
 # 支持两种场景：
 #   · 全新 Mac（首次迁移）：自动创建 ~/.antigravity-zh 与 LaunchAgent 开机自启服务
@@ -22,7 +22,13 @@ EXTRA_FLAG=""
 
 for arg in "$@"; do
   case "$arg" in
-    --no-metrics|--metrics-only) EXTRA_FLAG="$arg" ;;
+    --no-metrics|--metrics-only)
+      if [ -n "$EXTRA_FLAG" ] && [ "$EXTRA_FLAG" != "$arg" ]; then
+        echo "❌ --no-metrics 与 --metrics-only 不能同时指定"
+        exit 1
+      fi
+      EXTRA_FLAG="$arg"
+      ;;
     -h|--help)
       echo "用法: bash deploy_to_launchagent.sh [--no-metrics | --metrics-only]"
       exit 0
@@ -56,16 +62,23 @@ echo " 备份目录: $BK"
 [ -n "$EXTRA_FLAG" ] && echo " 运行模式: $EXTRA_FLAG"
 echo "════════════════════════════════════════════════════"
 
-mkdir -p "$DST" "$BK" "$LAUNCH_DIR"
+mkdir -p "$DST" "$LAUNCH_DIR"
 
 # 确保本目录的 .command / .sh 具备可执行权限（防止跨机拷贝丢失权限）
 chmod +x "$SRC"/*.command "$SRC"/*.sh 2>/dev/null || true
 
-# ── 1) 备份现有部署文件，并自动清理旧备份（仅保留最近 3 份）──
+# ── 1) 按需备份现有部署文件（首次全新安装不留空目录），并仅保留最近 3 份 ──
+HAS_BACKUP=0
 for f in dict.json observer_plus.js doctor.py run_observer_plus.py; do
-  [ -f "$DST/$f" ] && cp -p "$DST/$f" "$BK/$f" && echo " 备份 $f"
+  if [ -f "$DST/$f" ]; then
+    [ "$HAS_BACKUP" -eq 0 ] && mkdir -p "$BK" && HAS_BACKUP=1
+    cp -p "$DST/$f" "$BK/$f" && echo " 备份 $f"
+  fi
 done
-[ -f "$PLIST" ] && cp -p "$PLIST" "$BK/$LABEL.plist" && echo " 备份 plist"
+if [ -f "$PLIST" ]; then
+  [ "$HAS_BACKUP" -eq 0 ] && mkdir -p "$BK" && HAS_BACKUP=1
+  cp -p "$PLIST" "$BK/$LABEL.plist" && echo " 备份 plist"
+fi
 "$PY_BIN" - "$DST" <<'PY'
 import shutil, sys
 from pathlib import Path
@@ -108,6 +121,11 @@ prog = [py_bin, str(dst / "run_observer_plus.py"), "--log", str(dst / "translate
 if extra_flag:
     prog.append(extra_flag)
 data["ProgramArguments"] = prog
+# 后台低功耗调度：优先运行在能效核，降低 CPU/磁盘 I/O 优先级，防止异常时高频重启
+data["ProcessType"] = "Background"
+data["LowPriorityIO"] = True
+data["Nice"] = 10
+data["ThrottleInterval"] = 5
 # 正常日志由 Python RotatingFileHandler 自动按大小轮转写入 translate.log；
 # StandardErrorPath 仅用于兜底捕获 Python 未捕获异常或启动期错误。
 data["StandardOutPath"] = "/dev/null"
@@ -116,12 +134,22 @@ plist.write_bytes(plistlib.dumps(data))
 print(" plist 已就绪 →", " ".join(data["ProgramArguments"]))
 PY
 
-# ── 4) 启动 / 重启 LaunchAgent ──
+# ── 4) 启动 / 重启 LaunchAgent（并兜底清理手动残留进程，防止双守护进程冲突）──
 U="$(id -u)"
 PROC_PATTERN="antigravity-zh/run_observer_plus\.py"
 LAUNCH_FAILED=0
 launchctl bootout "gui/$U/$LABEL" 2>/dev/null || true
-sleep 1
+for _ in $(seq 1 15); do
+  pgrep -f "$PROC_PATTERN" >/dev/null 2>&1 || break
+  sleep 0.2
+done
+if pgrep -f "$PROC_PATTERN" >/dev/null 2>&1; then
+  pkill -f "$PROC_PATTERN" 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    pgrep -f "$PROC_PATTERN" >/dev/null 2>&1 || break
+    sleep 0.2
+  done
+fi
 ERR_FILE="$(mktemp)"
 trap 'rm -f "${ERR_FILE:-}"' EXIT
 if ! launchctl bootstrap "gui/$U" "$PLIST" 2>"$ERR_FILE"; then
@@ -133,7 +161,12 @@ if ! launchctl bootstrap "gui/$U" "$PLIST" 2>"$ERR_FILE"; then
 fi
 rm -f "$ERR_FILE"
 ERR_FILE=""
-sleep 3
+for _ in $(seq 1 15); do
+  pgrep -f "$PROC_PATTERN" >/dev/null 2>&1 && break
+  sleep 0.2
+done
+# 稍等首轮热升级日志落盘（如有）
+sleep 0.8
 
 echo "════════════════════════════════════════════════════"
 echo " 进程状态："
@@ -151,8 +184,10 @@ if [ -s "$DST/translate.err.log" ]; then
   echo " 错误日志尾部（translate.err.log）："
   tail -6 "$DST/translate.err.log" 2>/dev/null || true
 fi
-echo
-echo " 如需恢复旧版本，可直接从备份目录拷回："
-echo "   $BK"
+if [ "$HAS_BACKUP" -eq 1 ]; then
+  echo
+  echo " 如需恢复旧版本，可直接从备份目录拷回："
+  echo "   $BK"
+fi
 echo "════════════════════════════════════════════════════"
 exit "$LAUNCH_FAILED"
