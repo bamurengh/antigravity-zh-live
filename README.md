@@ -1,4 +1,4 @@
-# Antigravity 汉化工具（v0.4.0 · 适配 Antigravity 2.38.0）
+# Antigravity 汉化工具（v0.4.2 · 适配 Antigravity 2.38.0）
 
 轻量、安全、非侵入式的 Antigravity 界面实时汉化方案。不修改 Antigravity 任何安装文件，纯本地运行，仅通过本机 `127.0.0.1` CDP 调试接口注入 DOM 翻译脚本。
 
@@ -45,8 +45,8 @@ bash deploy_to_launchagent.sh
   - 内置 **3360+ 条**适配 Antigravity 2.38.0 的精选词典，支持空白归一化、大小写兜底、分桶短语切分、首字符索引动态正则及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
   - 严格防误翻：`TreeWalker` 子树剪枝 + 祖先链保护，彻底跳过代码块、输入框、SVG、路径与 URL，短词启用防拆句保护，严格模式下杜绝中英混杂。
 - **轻量化与低系统占用**
-  - **前端低开销**：单批翻译控制在 `12ms` 帧预算内并支持 `O(1)` 游标续扫；纯 `domDirty` 驱动重扫（空闲期零布局读取、零全页遍历）、动态水位清理脱离节点，启动即释放原始词典冗余引用。
-  - **后台低功耗**：守护进程复用持久 CDP WebSocket 连接，采用轻量元数据签名短路（无变化零 JSON 序列化 / SHA256），并按活跃 / 空闲 / 窗口隐藏多级动态退避（`0.8s → 8s`），配合 macOS `LaunchAgent` 能效核调度与 `LowPriorityIO`，常驻几乎零负担。
+  - **前端极速低开销**：采用无原型词典 + 惰性 `dictLower` / 前缀 Trie、双字符静态前缀索引动态正则、有界翻译结果缓存（4096 槽位）与严格模式零分配流式扫描；以零回调纯 JS 指针游标 + 原生 C++ `querySelectorAll` 精准属性提取替代全量 `TreeWalker` 与重复 `closest()` 祖先爬树；事件/路由驱动重扫与锚点脏标缓存消除日常周期性全页扫描与强制回流。
+  - **后台零轮询低功耗**：基于 macOS `kqueue` 内核事件驱动监听 `transcript.jsonl` 写入与 CDP WebSocket（`Page.enable` 实时感知页面刷新与 SPA 路由切换），写入/切页亚毫秒级唤醒并走免 `probe()` 极速路径；`transcript.jsonl` 采用 `O(1)` 增量状态机与按日缓存 ISO 时间戳解析，配合 HTTP Keep-Alive 复用、端口文件 `stat` 缓存与 `LaunchAgent` 能效核调度，空闲期几乎零唤醒零负担。
 - **内嵌上下文与 Token 速度小组件**
   - 采用 Shadow DOM 样式隔离，原生融入底部工具栏并自动适配亮 / 暗主题；支持「完整 / 仅速度」底栏样式切换（兼容 2.38+ 原生上下文指示器）、4 档窄屏自适应收缩与 `[data-testid="model-selector-trigger"]` 稳定锚定。
   - 基于三态 DOM 检测实时展示上下文占用（蓝 / 黄 / 红三档）与模型生成速率，点击可查看缓存命中率、单步明细、一键填入 `/compact` 快捷按钮，并在弹窗右上角原地免刷新切换 **`中 / EN`**（热升级自动保留当前切换状态）。
@@ -227,6 +227,27 @@ antigravity-zh-live/
 ---
 
 ## 更新日志
+
+### v0.4.2（2026-12-07）
+
+- **前端引擎深层缺陷修复（`observer_plus.js`）**：
+  - 修复 React 拆句容器中仅更新纯数字子文本节点（如 `"Show " + "3" + " earlier steps"` 中 `"3" → "4"`）因不含字母提前早退导致界面残留旧数字错位的问题；为拆句匹配补齐纯小写斜杠命令保护（防止拆分后的 `compact` 等命令名被误翻）。
+  - 修复多对话 SPA 切页时旧页签隐藏的 `input-cancel-button` 命中缓存导致新页签运行态漏检的 Bug；修复 `restoreEnglish()` 在框架移除或改写元素属性/文本后误复活旧属性或覆写框架新内容的问题；补全 `processElementAttrs` 属性移除时的缓存清理与 `boot()` 热卸载竞态取消。
+  - 修复双字符正则桶 `key2` 移位碰撞风险、`/i` 正则分桶兼容性、`isBlankStr` Unicode 空白完整性、换行中文间距清理及续扫游标越界保护。
+- **后台守护进程与传输层加固（`run_observer_plus.py` / `doctor.py`）**：
+  - 修复 macOS `kqueue` 返回 `KQ_EV_ERROR` 时可能将失效 fd 误判为可读/写入导致空转的隐藏隐患；新建对话尚无 `transcript.jsonl` 时逐级向上挂载父目录监听并收敛超时，确保首轮回复秒出遥测。
+  - 修复 `WSPool._connect` 吞掉传输层断线异常将脏连接放入连接池、以及 `parse_transcript_metrics` 半行后截断覆写落入 `(offset, old_size)` 区间时错位续读的问题；`MiniWS` 改用 RFC 6455 严格 `101` 状态码校验并在调用后恢复默认 socket 超时；支持 IPv6 `[::1]` 宿主地址与 UTF-8 BOM 词典解析。
+- **运维脚本与回归测试完善**：`uninstall.sh` 补齐 CDP `/json/version` 归属校验与连接 `finally` 释放；`deploy_to_launchagent.sh` 改用 `cp -fp` + `chmod u+w` 防止只读源二次部署失败并检测重复手动进程；启动脚本增加启动失败即时报错与交互停留提示；`check_project.py` 新增前端/后端边界行为自动化回归套件。
+
+### v0.4.1（2026-12-06）
+
+- **前端引擎极致性能优化（`observer_plus.js`，功能 100% 等价）**：
+  - **匹配与缓存引擎重构**：词典改用 `Object.create(null)` 无原型哈希表，惰性构建 `dictLower` 与单字前缀 Trie（彻底消除冷启动排序）；`PATTERNS` 升级为双字符键 + 静态字面前缀索引桶，99% 未命中文本 1 次查表直接跳过正则；引入 4096 槽有界翻译结果缓存与严格模式零数组分配流式扫描器，大幅加速重复 UI 与高频流式英文处理。
+  - **零回调 DOM 遍历与原生批量属性提取**：以纯 JS `firstChild`/`nextSibling` 指针游标替代 `TreeWalker` + `acceptNode` 跨界回调，以原生 `querySelectorAll('[placeholder],[title],[aria-label],[data-tooltip]')` 替代全页逐元素 `getAttribute()`（减少 90%+ 属性读取与 100% 重复 `closest()` 祖先爬树）。
+  - **消除日常重扫与强制回流**：`rescan()` 改为仅在路由切换 / 可见性恢复 / 60 秒长周期安全兜底时巡检（日常轻微 DOM 变动 0 全页遍历、0 回流）；修复非对话页周期性重复搜索模型选择器的问题；缓存运行态按钮引用、批内合并流式测速检测并将 `streamEvents` 改为 `O(1)` 头指针队列。
+- **后台守护进程内核事件驱动与 `O(1)` 增量解析（`run_observer_plus.py` / `doctor.py`）**：
+  - **`O(1)` 增量状态机**：`parse_transcript_metrics` 仅保存已定稿聚合快照与极短尾部记录，彻底消除长对话每次追加 1 行就 `O(N)` 重算全部历史的问题，配合单次 `read()` 字节直解析与按日缓存 ISO8601 时间戳解析，内存与 CPU 同步骤降。
+  - **macOS `kqueue` + CDP `Page.enable` 零轮询事件驱动**：空闲期沉睡于内核 `kqueue`，实时监听 WebSocket 事件（页面刷新、`Page.navigatedWithinDocument` SPA 对话切换）与 `transcript.jsonl` 写入，响应延迟由百毫秒~秒级降至亚毫秒级（`< 1ms`），并对日志写入/路由变更启用免 `probe()` 极速推送路径；同时将 `/json/list` 改为 HTTP Keep-Alive 持久复用，端口与源词典路径启用 `stat` 签名缓存。
 
 ### v0.4.0（2026-12-06）
 

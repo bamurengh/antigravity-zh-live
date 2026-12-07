@@ -27,6 +27,7 @@ import http.client
 import json
 import os
 import re
+import select
 import socket
 import struct
 import sys
@@ -124,12 +125,14 @@ class MiniWS:
                 buf.extend(chunk)
             header = bytes(buf[:sep])
             status = header.split(b"\r\n", 1)[0]
-            if b"101" not in status:
+            status_parts = status.split()
+            if len(status_parts) < 2 or status_parts[1] != b"101":
                 raise ConnectionError(f"WebSocket 握手失败: {status.decode(errors='replace')}")
             self.sock.settimeout(timeout)
             self._timeout = timeout
             self._buf = bytearray(buf[sep + 4:])
             self._seq = 0
+            self.pending_events = []
         except Exception:
             try:
                 self.sock.close()
@@ -230,35 +233,108 @@ class MiniWS:
             if fin:
                 return payload.decode("utf-8", errors="replace")
 
-    def evaluate(self, expression, timeout=None):
-        eff_timeout = self.sock.gettimeout() if timeout is None else timeout
-        if eff_timeout is None:
-            eff_timeout = self._timeout
-        deadline = (time.monotonic() + eff_timeout) if eff_timeout else None
-        if eff_timeout:
-            self.sock.settimeout(eff_timeout)
-        self._seq += 1
-        req_id = self._seq
-        self.send(json.dumps({
-            "id": req_id, "method": "Runtime.evaluate",
-            "params": {"expression": expression, "returnByValue": True, "awaitPromise": False},
-        }))
-        # 只等到 id==req_id 的那条响应；忽略 CDP 事件，并受整体 deadline 约束避免事件洪峰导致永不返回
-        while True:
-            raw = self.recv_text(deadline)
-            if raw is None:
-                raise ConnectionError("页面在返回结果前关闭了连接")
+    def fileno(self):
+        return self.sock.fileno()
+
+    def _push_event(self, msg):
+        if len(self.pending_events) >= 64:
+            del self.pending_events[:32]
+        self.pending_events.append(msg)
+
+    def drain_events(self):
+        """非阻塞读取所有已到达的 CDP 事件（不阻塞主循环）；若对端已关闭则抛出 ConnectionError。"""
+        events = list(self.pending_events)
+        self.pending_events.clear()
+        try:
+            while True:
+                if not self._buf:
+                    r, _, _ = select.select([self.sock], [], [], 0.0)
+                    if not r:
+                        break
+                raw = self.recv_text(deadline=time.monotonic() + 0.5)
+                if raw is None:
+                    raise ConnectionError("WebSocket 对端已关闭")
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    continue
+                if "method" in msg:
+                    events.append(msg)
+        finally:
             try:
-                msg = json.loads(raw)
-            except ValueError:
-                continue
-            if msg.get("id") == req_id:
-                if "error" in msg:
-                    raise RuntimeError(f"CDP 错误: {msg['error']}")
-                res = msg.get("result", {}).get("result", {})
-                if res.get("subtype") == "error":
-                    raise RuntimeError(res.get("description", "JS 执行错误"))
-                return res.get("value")
+                self.sock.settimeout(self._timeout)
+            except OSError:
+                pass
+        return events
+
+    def call(self, method, params=None, timeout=None):
+        """发送通用 CDP 方法并等待对应 id 响应，途中顺带缓存入站事件。"""
+        eff_timeout = self._timeout if timeout is None else timeout
+        deadline = (time.monotonic() + eff_timeout) if eff_timeout else None
+        try:
+            if eff_timeout:
+                self.sock.settimeout(eff_timeout)
+            self._seq += 1
+            req_id = self._seq
+            payload = {"id": req_id, "method": method}
+            if params is not None:
+                payload["params"] = params
+            self.send(json.dumps(payload, separators=(",", ":")))
+            while True:
+                raw = self.recv_text(deadline)
+                if raw is None:
+                    raise ConnectionError("页面在返回结果前关闭了连接")
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    continue
+                if msg.get("id") == req_id:
+                    if "error" in msg:
+                        raise RuntimeError(f"CDP 错误: {msg['error']}")
+                    return msg.get("result", {})
+                if "method" in msg:
+                    self._push_event(msg)
+        finally:
+            try:
+                self.sock.settimeout(self._timeout)
+            except OSError:
+                pass
+
+    def evaluate(self, expression, timeout=None):
+        eff_timeout = self._timeout if timeout is None else timeout
+        deadline = (time.monotonic() + eff_timeout) if eff_timeout else None
+        try:
+            if eff_timeout:
+                self.sock.settimeout(eff_timeout)
+            self._seq += 1
+            req_id = self._seq
+            self.send(json.dumps({
+                "id": req_id, "method": "Runtime.evaluate",
+                "params": {"expression": expression, "returnByValue": True, "awaitPromise": False},
+            }, separators=(",", ":")))
+            # 只等到 id==req_id 的那条响应；缓存 CDP 事件供事件驱动循环消费，并受整体 deadline 约束避免事件洪峰导致永不返回
+            while True:
+                raw = self.recv_text(deadline)
+                if raw is None:
+                    raise ConnectionError("页面在返回结果前关闭了连接")
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    continue
+                if msg.get("id") == req_id:
+                    if "error" in msg:
+                        raise RuntimeError(f"CDP 错误: {msg['error']}")
+                    res = msg.get("result", {}).get("result", {})
+                    if res.get("subtype") == "error":
+                        raise RuntimeError(res.get("description", "JS 执行错误"))
+                    return res.get("value")
+                if "method" in msg:
+                    self._push_event(msg)
+        finally:
+            try:
+                self.sock.settimeout(self._timeout)
+            except OSError:
+                pass
 
     def close(self):
         try:
@@ -367,7 +443,11 @@ def is_antigravity_page(target):
     blocked_prefixes = ("data:", "about:", "devtools://", "chrome://", "chrome-extension://", "view-source:")
     if url.startswith(blocked_prefixes):
         return False
-    allowed_prefixes = ("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost", "app://", "vscode-file://", "file://")
+    allowed_prefixes = (
+        "http://127.0.0.1", "http://localhost", "http://[::1]",
+        "https://127.0.0.1", "https://localhost", "https://[::1]",
+        "app://", "vscode-file://", "file://",
+    )
     if url.startswith(allowed_prefixes):
         return True
     title = target.get("title") or ""
@@ -443,7 +523,7 @@ def check_resources(rep, ws):
         rep.add("fail", f"缺少 {DICT_FILE.name}", fix="词典文件缺失，请恢复。")
         return None
     try:
-        data = json.loads(DICT_FILE.read_text(encoding="utf-8"))
+        data = json.loads(DICT_FILE.read_text(encoding="utf-8-sig"))
     except Exception as e:
         rep.add("fail", "dict.json 解析失败", str(e))
         return None

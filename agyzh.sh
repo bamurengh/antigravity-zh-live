@@ -133,7 +133,7 @@ case "$MODE" in
       N=$("$PY_BIN" - "$AGY_DIR/dict.json" <<'PY' 2>/dev/null || echo "?"
 import json, sys
 from pathlib import Path
-d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
 print(len([k for k in d if not k.startswith("_")]))
 PY
 )

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Antigravity 汉化 v0.4.0 — 一键安装 / 同步部署到 LaunchAgent
+# Antigravity 汉化 v0.4.2 — 一键安装 / 同步部署到 LaunchAgent
 # ==============================================================
 # 支持两种场景：
 #   · 全新 Mac（首次迁移）：自动创建 ~/.antigravity-zh 与 LaunchAgent 开机自启服务
@@ -88,16 +88,17 @@ for old in bks[3:]:
     shutil.rmtree(old, ignore_errors=True)
 PY
 
-# ── 2) 同步词典、引擎与注入器 ──
-cp -p "$SRC/dict.json"             "$DST/dict.json"
-cp -p "$SRC/observer_plus.js"      "$DST/observer_plus.js"
-cp -p "$SRC/doctor.py"             "$DST/doctor.py"
-cp -p "$SRC/run_observer_plus.py"  "$DST/run_observer_plus.py"
+# ── 2) 同步词典、引擎与注入器（强制覆写并确保目标可写，防只读源权限导致更新失败）──
+cp -fp "$SRC/dict.json"             "$DST/dict.json"
+cp -fp "$SRC/observer_plus.js"      "$DST/observer_plus.js"
+cp -fp "$SRC/doctor.py"             "$DST/doctor.py"
+cp -fp "$SRC/run_observer_plus.py"  "$DST/run_observer_plus.py"
+chmod u+w "$DST/dict.json" "$DST/observer_plus.js" "$DST/doctor.py" "$DST/run_observer_plus.py" 2>/dev/null || true
 
 COUNT=$("$PY_BIN" - "$DST/dict.json" <<'PY'
 import json, sys
 from pathlib import Path
-d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
 print(len([k for k in d if not k.startswith("_")]))
 PY
 )
@@ -172,6 +173,11 @@ echo "════════════════════════�
 echo " 进程状态："
 if pgrep -fl "$PROC_PATTERN"; then
   echo "on" > "$SRC/.agyzh-state" 2>/dev/null || true
+  EXTRA_PROCS="$(pgrep -fl "run_observer_plus\.py" 2>/dev/null | grep -v "antigravity-zh/run_observer_plus\.py" || true)"
+  if [ -n "$EXTRA_PROCS" ]; then
+    echo "  ⚠️ 检测到其他目录手动启动的 run_observer_plus.py，建议停止以避免重复连接 CDP："
+    echo "$EXTRA_PROCS" | sed 's/^/     /'
+  fi
 else
   LAUNCH_FAILED=1
   echo "  ⚠️ 未见进程（如首次运行，请确认系统设置 → 通用 → 登录项允许后台运行）"

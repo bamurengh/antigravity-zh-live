@@ -36,7 +36,7 @@ def ok(msg):
 def check_dict():
     p = ROOT / "dict.json"
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
     except Exception as e:
         fail(f"dict.json 解析失败: {e}")
         return
@@ -302,6 +302,24 @@ def check_incremental_parser():
         m3 = rop.parse_transcript_metrics(cid, tp)
         assert m3 and m3["rawIncomplete"] is True, f"GENERIC 工具返回不应误判为最终回复: {m3}"
 
+        # 回归验证：上次有半行时，文件被截断覆写落入 (offset, old_size) 区间必须全量重读，不得错位续读
+        tp.write_text(line1 + line2 + '{"partial_very_long_tail_padding_1234567890": ', encoding="utf-8")
+        old_st2 = tp.stat()
+        os.utime(tp, ns=(old_st2.st_atime_ns, old_st2.st_mtime_ns + 3_000_000))
+        _ = rop.parse_transcript_metrics(cid, tp)
+        shorter_overwrite = line1 + line2.replace("4000", "4600") + '{"p":1'
+        assert len(shorter_overwrite) < len(line1 + line2 + '{"partial_very_long_tail_padding_1234567890": ')
+        tp.write_text(shorter_overwrite, encoding="utf-8")
+        os.utime(tp, ns=(old_st2.st_atime_ns, old_st2.st_mtime_ns + 4_000_000))
+        m_trunc = rop.parse_transcript_metrics(cid, tp)
+        assert m_trunc and m_trunc["contextTokens"] == 5600, f"半行截断覆写未触发全量重读: {m_trunc}"
+
+        # 回归验证：UTF-8 BOM 词典解析兼容
+        bom_dict = Path(td) / "bom_dict.json"
+        bom_dict.write_bytes(b"\xef\xbb\xbf" + json.dumps({"Settings": "设置"}, ensure_ascii=False).encode("utf-8"))
+        bom_bundle = rop.build_injection_bundle(ROOT / "observer_plus.js", bom_dict)
+        assert bom_bundle["entries_count"] == 1, f"UTF-8 BOM 词典解析失败: {bom_bundle}"
+
         # 回归验证：轻量签名短路（无变化时不重复序列化 JSON）
         p0, s0, _ = rop.build_metrics_if_changed(None, None)
         assert p0 is not None
@@ -309,6 +327,7 @@ def check_incremental_parser():
         assert p1 is None and s1 == s0
     rop._TRANSCRIPT_CACHE.pop(cid, None)
     assert rop.is_antigravity_page({"type": "page", "url": "http://127.0.0.1:12345/c/abc"})
+    assert rop.is_antigravity_page({"type": "page", "url": "http://[::1]:12345/c/abc"})
     assert not rop.is_antigravity_page({"type": "page", "url": "devtools://devtools/bundled/inspector.html"})
     assert not rop.is_antigravity_page({"type": "page", "url": "about:blank"})
 
@@ -319,7 +338,116 @@ def check_incremental_parser():
     rd = subprocess.run([bash_bin, str(ROOT / "deploy_to_launchagent.sh"), "--no-metrics", "--metrics-only"], capture_output=True, encoding="utf-8", errors="replace")
     assert rd.returncode != 0 and "不能同时指定" in (rd.stdout + rd.stderr), f"deploy_to_launchagent.sh 应拒绝互斥参数: rc={rd.returncode} out={rd.stdout!r} err={rd.stderr!r}"
 
-    ok("transcript.jsonl 增量解析、签名短路、模型推断与脚本参数防呆验证通过")
+    # 回归验证：前端引擎边界行为（拆句数字更新、属性移除不复活、纯小写拆句保护、多页签隐藏按钮切换）
+    node_bin = shutil.which("node")
+    jsc_bin = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
+    js_runner = node_bin or (jsc_bin if Path(jsc_bin).exists() else None)
+    if js_runner:
+        bundle_full = rop.build_injection_bundle(ROOT / "observer_plus.js", ROOT / "dict.json")
+        js_reg = r"""
+var window = globalThis; window.window = window;
+window.location = { pathname: '/c/11111111-2222-3333-4444-555555555555' };
+window.performance = { timeOrigin: 1 };
+window.localStorage = { getItem: function(){return null;}, setItem: function(){} };
+var console = { log: function(){}, warn: function(){} }; window.console = console;
+var NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 };
+window.NodeFilter = NodeFilter;
+function N(t, tag, txt) {
+  this.nodeType = t; this.tagName = tag || ''; this.id = ''; this.className = '';
+  this.isContentEditable = false; this.isConnected = true; this._vis = true;
+  this.parentNode = null; this.parentElement = null;
+  this.childNodes = []; this.children = []; this.firstChild = null; this.nextSibling = null;
+  this._attrs = Object.create(null); this._text = txt || '';
+}
+Object.defineProperty(N.prototype, 'nodeValue', {
+  get: function(){ return this.nodeType === 3 ? this._text : null; },
+  set: function(v){ if (this.nodeType === 3) this._text = String(v); }
+});
+Object.defineProperty(N.prototype, 'textContent', {
+  get: function(){ return this.nodeType === 3 ? this._text : this.childNodes.map(function(c){return c.textContent;}).join(''); },
+  set: function(v){ this._text = String(v); }
+});
+N.prototype.appendChild = function(c) {
+  c.parentNode = this; c.parentElement = this.nodeType === 1 ? this : null;
+  if (this.childNodes.length) this.childNodes[this.childNodes.length - 1].nextSibling = c;
+  else this.firstChild = c;
+  this.childNodes.push(c); if (c.nodeType === 1) this.children.push(c); return c;
+};
+N.prototype.getAttribute = function(k){ return k in this._attrs ? this._attrs[k] : null; };
+N.prototype.setAttribute = function(k,v){ this._attrs[k] = String(v); };
+N.prototype.removeAttribute = function(k){ delete this._attrs[k]; };
+N.prototype.hasAttribute = function(k){ return k in this._attrs; };
+N.prototype.hasAttributes = function(){ for (var k in this._attrs) return true; return false; };
+N.prototype.getBoundingClientRect = function(){ return this._vis ? { width: 20, height: 20, left: 400, top: 400, right: 420, bottom: 420 } : { width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 }; };
+N.prototype.contains = function(o){ var p = o; while (p){ if (p === this) return true; p = p.parentNode; } return false; };
+N.prototype.querySelectorAll = function(sel) {
+  var out = [];
+  function walk(el) {
+    for (var i = 0; i < el.children.length; i++) {
+      var c = el.children[i];
+      if (sel.indexOf('placeholder') !== -1) {
+        if ('placeholder' in c._attrs || 'title' in c._attrs || 'aria-label' in c._attrs || 'data-tooltip' in c._attrs) out.push(c);
+      } else if (sel.indexOf('input-cancel-button') !== -1) {
+        if (c._attrs['data-testid'] === 'input-cancel-button') out.push(c);
+      }
+      walk(c);
+    }
+  }
+  walk(this); return out;
+};
+var body = new N(1, 'BODY');
+var splitP = new N(1, 'P');
+var s0 = new N(3, '', 'Show '); var s1 = new N(3, '', '3'); var s2 = new N(3, '', ' earlier steps');
+splitP.appendChild(s0); splitP.appendChild(s1); splitP.appendChild(s2); body.appendChild(splitP);
+var slugP = new N(1, 'SPAN');
+slugP.appendChild(new N(3, '', 'com')); slugP.appendChild(new N(3, '', 'pact')); body.appendChild(slugP);
+var btn = new N(1, 'BUTTON'); btn.setAttribute('aria-label', 'Stop generating'); body.appendChild(btn);
+var txtSpan = new N(1, 'SPAN'); var txtN = new N(3, '', 'Settings'); txtSpan.appendChild(txtN); body.appendChild(txtSpan);
+var cancelA = new N(1, 'BUTTON'); cancelA.setAttribute('data-testid', 'input-cancel-button'); body.appendChild(cancelA);
+var cancelB = new N(1, 'BUTTON'); cancelB.setAttribute('data-testid', 'input-cancel-button'); cancelB._vis = false; body.appendChild(cancelB);
+var _obs = [];
+function MutationObserver(cb){ this._cb = cb; _obs.push(this); }
+MutationObserver.prototype.observe = function(){}; MutationObserver.prototype.disconnect = function(){}; MutationObserver.prototype.takeRecords = function(){ return []; };
+window.MutationObserver = MutationObserver;
+window.setInterval = function(){ return 1; }; window.clearInterval = function(){};
+window.setTimeout = function(){ return 1; }; window.clearTimeout = function(){};
+var document = {
+  readyState: 'complete', hidden: false, documentElement: new N(1, 'HTML'), body: body,
+  createElement: function(t){ return new N(1, t.toUpperCase()); },
+  getElementById: function(){ return null; }, querySelector: function(){ return null; },
+  querySelectorAll: function(s){ return body.querySelectorAll(s); },
+  addEventListener: function(){}, removeEventListener: function(){}
+};
+window.document = document;
+%%BUNDLE%%
+function assertEq(name, a, b){ if (a !== b) throw new Error(name + ': actual=' + JSON.stringify(a) + ' expect=' + JSON.stringify(b)); }
+// 1. 拆句初始翻译 + 数字更新重译
+assertEq('拆句初始', s0.nodeValue, '显示更早的 3 个步骤');
+assertEq('拆句清尾', s1.nodeValue, '');
+s1.nodeValue = '4';
+_obs[0]._cb([{ type: 'characterData', target: s1 }]);
+assertEq('拆句数字更新', s0.nodeValue, '显示更早的 4 个步骤');
+assertEq('拆句数字归空', s1.nodeValue, '');
+// 2. 纯小写拆句保护（如 /compact 命令名）
+assertEq('纯小写拆句保护', slugP.textContent, 'compact');
+// 3. 框架移除属性 / 改写文本后切回英文，绝不复活旧属性或覆盖新文本
+assertEq('按钮属性已翻', btn.getAttribute('aria-label'), '停止生成');
+btn.removeAttribute('aria-label');
+_obs[0]._cb([{ type: 'attributes', target: btn }]);
+txtN.nodeValue = 'Custom User Label';
+window.__agy_zh_enabled = false;
+assertEq('已删属性不复活', btn.getAttribute('aria-label'), null);
+assertEq('已改文本不被旧英文覆写', txtN.nodeValue, 'Custom User Label');
+"""
+        with tempfile.TemporaryDirectory() as td:
+            reg_fp = Path(td) / "js_reg.js"
+            reg_fp.write_text(js_reg.replace("%%BUNDLE%%", bundle_full["script"]), encoding="utf-8")
+            rj = subprocess.run([js_runner, str(reg_fp)], capture_output=True, text=True)
+            if rj.returncode != 0:
+                fail(f"JS 引擎边界回归测试失败: {(rj.stderr or rj.stdout).strip()}")
+                return
+
+    ok("transcript.jsonl 增量解析、签名短路、模型推断、JS 边界回归与脚本参数防呆验证通过")
 
 
 def check_readme_tree():

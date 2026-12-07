@@ -50,51 +50,147 @@
     maxScanNodes: 20000   // 单次遍历节点上限
   };
 
-  // ====== 建词典（_meta 再兜一层；支持可选的 _config 覆盖）======
-  var dict = {};
-  var dictLower = {};
+  // ====== 极速字符工具（纯 charCodeAt，零正则启动开销）======
+  // 单遍扫描：同时检测是否含 ASCII 字母、是否含大写字母、以及是否含 >=0xA0 非 ASCII 字符
+  // 返回位掩码：1=含字母，2=含大写字母，4=含非ASCII(可能含Unicode空白)
+  function scanAsciiFlags(s) {
+    var flags = 0;
+    for (var i = 0, n = s.length; i < n; i++) {
+      var c = s.charCodeAt(i);
+      if (c >= 65 && c <= 90) {
+        flags |= 3;
+      } else if (c >= 97 && c <= 122) {
+        flags |= 1;
+      } else if (c >= 160) {
+        flags |= 4;
+      }
+      if (flags === 7) return 7;
+    }
+    return flags;
+  }
+  function hasAsciiAlpha(s) {
+    for (var i = 0, n = s.length; i < n; i++) {
+      var c = s.charCodeAt(i);
+      if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) return true;
+    }
+    return false;
+  }
+  function isAsciiAlpha(c) {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+  }
+  function isAsciiAlphaNum(c) {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
+  }
+  function isPhraseWordTail(c) {
+    // [A-Za-z'’.\-]
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 39 || c === 8217 || c === 46 || c === 45;
+  }
+  function isAsciiLowerSlug(s) {
+    for (var i = 0, n = s.length; i < n; i++) {
+      var c = s.charCodeAt(i);
+      if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95 || c === 45)) return false;
+    }
+    return n > 0;
+  }
+  function isCjkOrDigit(c) {
+    return (c >= 0x4e00 && c <= 0x9fa5) || (c >= 48 && c <= 57);
+  }
+  function isBlankStr(s) {
+    for (var i = 0, n = s.length; i < n; i++) {
+      var c = s.charCodeAt(i);
+      if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 12 && c !== 11 && c !== 160 && c !== 0xfeff && c !== 0x2028 && c !== 0x2029) return false;
+    }
+    return true;
+  }
+  function replaceTrimmed(full, trimmed, replacement) {
+    if (full.length === trimmed.length) return replacement;
+    var idx = full.indexOf(trimmed);
+    if (idx === -1) return full.replace(trimmed, replacement);
+    return full.slice(0, idx) + replacement + full.slice(idx + trimmed.length);
+  }
+
+  // ====== 建词典（无原型字典 + 惰性 dictLower + 惰性前缀 Trie，冷启动极速零排序）======
+  var dict = Object.create(null);
+  var dictLower = null;
   var dictCount = 0;
-  var singleWordBuckets = {};  // 按首字符分桶的不含空格词条（按长度降序），加速 matchRun
+  var maxDictKeyLen = 0;
+  var dictKeysForLazy = [];
+  var singleWordTrie = null;   // 仅在短语子串切分真正触发时惰性构建一次
   (function buildDict() {
-    for (var k in DICT) {
-      if (!Object.prototype.hasOwnProperty.call(DICT, k)) continue;
+    var keys = Object.keys(DICT);
+    for (var idx = 0, total = keys.length; idx < total; idx++) {
+      var k = keys[idx];
       if (k === '_meta') continue;
       if (k === '_config') {
-        if (DICT[k] && typeof DICT[k] === 'object') {
-          for (var c in DICT[k]) {
-            if (Object.prototype.hasOwnProperty.call(CFG, c)) CFG[c] = DICT[k][c];
+        var cfgObj = DICT[k];
+        if (cfgObj && typeof cfgObj === 'object') {
+          for (var c in cfgObj) {
+            if (Object.prototype.hasOwnProperty.call(CFG, c)) CFG[c] = cfgObj[c];
           }
         }
         continue;
       }
       var v = DICT[k];
-      if (typeof k !== 'string' || typeof v !== 'string') continue;
-      var kk = k.trim();
-      if (kk.length < 2 || !/[a-zA-Z]/.test(kk)) continue;
-      if (!Object.prototype.hasOwnProperty.call(dict, kk)) dictCount++;
+      if (typeof v !== 'string') continue;
+      var klen = k.length;
+      if (klen < 2) continue;
+      var kk = (k.charCodeAt(0) <= 32 || k.charCodeAt(klen - 1) <= 32) ? k.trim() : k;
+      klen = kk.length;
+      if (klen < 2 || !hasAsciiAlpha(kk)) continue;
+      if (dict[kk] === undefined) {
+        dictCount++;
+        dictKeysForLazy.push(kk);
+      }
       dict[kk] = v;
-      if (kk.length >= 4 || kk.indexOf(' ') !== -1) {
-        var kl = kk.toLowerCase();
-        if (!Object.prototype.hasOwnProperty.call(dictLower, kl)) dictLower[kl] = v;
-      }
-      if (kk.indexOf(' ') === -1) {
-        var ch0 = kk.charAt(0);
-        if (!singleWordBuckets[ch0]) singleWordBuckets[ch0] = [];
-        singleWordBuckets[ch0].push(kk);
-      }
-    }
-    for (var ch in singleWordBuckets) {
-      singleWordBuckets[ch].sort(function(a, b) { return b.length - a.length; });
+      if (klen > maxDictKeyLen) maxDictKeyLen = klen;
     }
     // 释放原始词典参数引用，便于 V8 GC 尽早回收冗余对象
     DICT = null;
   })();
 
+  function getDictLower() {
+    if (dictLower !== null) return dictLower;
+    var map = Object.create(null);
+    var keys = dictKeysForLazy || Object.keys(dict);
+    for (var i = 0, n = keys.length; i < n; i++) {
+      var kk = keys[i];
+      if (kk.length >= 4 || kk.indexOf(' ') !== -1) {
+        var kl = kk.toLowerCase();
+        if (map[kl] === undefined) map[kl] = dict[kk];
+      }
+    }
+    dictLower = map;
+    return map;
+  }
+
+  function getSingleWordTrie() {
+    if (singleWordTrie !== null) return singleWordTrie;
+    var root = Object.create(null);
+    var keys = dictKeysForLazy || Object.keys(dict);
+    for (var i = 0, n = keys.length; i < n; i++) {
+      var key = keys[i];
+      if (key.indexOf(' ') !== -1) continue;
+      var node = root;
+      for (var j = 0, m = key.length; j < m; j++) {
+        var code = key.charCodeAt(j);
+        var next = node[code];
+        if (!next) {
+          next = Object.create(null);
+          node[code] = next;
+        }
+        node = next;
+      }
+      node.$ = dict[key];
+    }
+    singleWordTrie = root;
+    return root;
+  }
+
   // 只读暴露，供 doctor.py 审计覆盖率（不参与翻译决策）
   try { window.__agy_dict = dict; } catch (e) {}
 
   // ====== 常量 ======
-  var ENGINE_VERSION = '0.4.0';          // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
+  var ENGINE_VERSION = '0.4.2';          // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
   var DICT_SIG = '%%DICT_SIG%%';         // 词典签名：词典热重载时变更，供注入器判断热替换
   var INIT_ZH = '%%INIT_ZH%%' !== 'false';
   var INIT_HUD = '%%INIT_HUD%%' !== 'false';
@@ -118,79 +214,129 @@
   var HAS_WEAKMAP = typeof WeakMap === 'function';
   var HAS_WEAKSET = typeof WeakSet === 'function';
 
-  // ====== 文本保护：这些内容绝不动 ======
-  function looksLikeCode(t) {
-    if (/[{};=<>]/.test(t) && t.length > 20) return true;
-    if (/^(\/\/|\/\*|\*|\.|#|@)/.test(t)) return true;
-    if (/^(function|var|let|const|import|export|class|def)\s/.test(t)) return true;
-    if (/^[\w.-]+\.(js|json|ts|tsx|css|md|py|html|ya?ml|toml)$/i.test(t)) return true;
-    if (/^[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(t)) return true;
-    if (/\b[a-z]+\([^)]*\)\s*\{/.test(t)) return true;
+  // ====== 文本保护：这些内容绝不动（预编译正则 + 首字符快路径）======
+  var CODE_CHARS_RE = /[{};=<>]/;
+  var CODE_KW_RE = /^(?:function|var|let|const|import|export|class|def)\s/;
+  var CODE_FILE_RE = /^[\w.-]+\.(?:js|json|ts|tsx|css|md|py|html|ya?ml|toml)$/i;
+  var CODE_SLASH_RE = /^[a-z0-9_-]+\/[a-z0-9_.-]+$/i;
+  var CODE_FN_RE = /\b[a-z]+\([^)]*\)\s*\{/;
+  var DATA_URL_RE = /^https?:\/\//;
+  var DATA_NUM_RE = /^\d+(?:\.\d+)*$/;
+  var DATA_EMAIL_RE = /^[\w.+-]+@[\w.-]+$/;
+  var DATA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+  var CJK_SPACE_RE = /([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g;
+
+  function looksLikeCode(t, hasSpace) {
+    var len = t.length;
+    var c0 = t.charCodeAt(0);
+    // ^(\/\/|\/\*|\*|\.|#|@)
+    if (c0 === 42 || c0 === 46 || c0 === 35 || c0 === 64) return true;
+    if (c0 === 47 && len > 1) {
+      var c1 = t.charCodeAt(1);
+      if (c1 === 47 || c1 === 42) return true;
+    }
+    if (len > 20 && CODE_CHARS_RE.test(t)) return true;
+    // 首字母仅在 f/v/l/c/i/e/d 且含空格时才可能命中关键词
+    if (hasSpace && (c0 === 102 || c0 === 118 || c0 === 108 || c0 === 99 || c0 === 105 || c0 === 101 || c0 === 100) && CODE_KW_RE.test(t)) return true;
+    if (!hasSpace) {
+      if (t.indexOf('.') !== -1 && CODE_FILE_RE.test(t)) return true;
+      if (t.indexOf('/') !== -1 && CODE_SLASH_RE.test(t)) return true;
+    }
+    if (t.indexOf('{') !== -1 && CODE_FN_RE.test(t)) return true;
     return false;
   }
-  function looksLikeData(t) {
-    if (/^https?:\/\//.test(t)) return true;
-    if (/^[\/~]/.test(t)) return true;
-    if (/^\d+(\.\d+)*$/.test(t)) return true;
-    if (/^[\w.+-]+@[\w.-]+$/.test(t)) return true;
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(t)) return true;
+  function looksLikeData(t, hasSpace) {
+    var c0 = t.charCodeAt(0);
+    if (c0 === 47 || c0 === 126) return true; // / or ~
+    if (c0 === 104 && DATA_URL_RE.test(t)) return true; // h -> http(s)://
+    if (c0 >= 48 && c0 <= 57 && DATA_NUM_RE.test(t)) return true;
+    if (!hasSpace && t.indexOf('@') !== -1 && DATA_EMAIL_RE.test(t)) return true;
+    if (t.length >= 14 && t.charCodeAt(8) === 45 && t.charCodeAt(13) === 45 && DATA_UUID_RE.test(t)) return true;
     return false;
+  }
+  function hasLangClass(el) {
+    var cls = el.className;
+    return typeof cls === 'string' && cls.length >= 9 && cls.indexOf('language-') !== -1;
   }
   function isPrunableElement(el) {
     if (!el || el.nodeType !== 1) return false;
     if (el.id === '__agy_metrics_host') return true;
     if (PRUNE_TAGS[el.tagName]) return true;
-    var cls = el.className;
-    if (typeof cls === 'string' && cls.indexOf('language-') !== -1) return true;
+    if (hasLangClass(el)) return true;
     return false;
+  }
+  function hasPrunedAncestor(el, stopAt) {
+    var p = el;
+    while (p && p !== stopAt && p.nodeType === 1) {
+      if (p.id === '__agy_metrics_host' || PRUNE_TAGS[p.tagName] || hasLangClass(p)) return true;
+      p = p.parentElement;
+    }
+    return false;
+  }
+  function isSkippableSubtreeForText(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.id === '__agy_metrics_host' || SKIP_TAGS[el.tagName] || el.isContentEditable) return true;
+    return hasLangClass(el);
   }
   function isSkippableParent(el) {
     if (!el) return true;
-    if (el.id === '__agy_metrics_host') return true;
-    if (SKIP_TAGS[el.tagName]) return true;
-    var cls = el.className;
-    if (typeof cls === 'string' && cls.indexOf('language-') !== -1) return true;
-    if (el.isContentEditable) return true;
-    try {
-      if (el.closest && el.closest(SKIP_TEXT_ANCESTOR_SEL)) return true;
-    } catch (e) {}
+    var p = el;
+    // 首层检查 SKIP_TAGS（含 INPUT/SELECT/OPTION/TEXTAREA），其余祖先检查跳过文本区域
+    if (p.id === '__agy_metrics_host' || SKIP_TAGS[p.tagName] || p.isContentEditable || hasLangClass(p)) return true;
+    p = p.parentElement;
+    while (p && p.nodeType === 1) {
+      if (p.id === '__agy_metrics_host' || PRUNE_TAGS[p.tagName] || p.tagName === 'TEXTAREA' || p.isContentEditable || hasLangClass(p)) {
+        return true;
+      }
+      p = p.parentElement;
+    }
     return false;
   }
 
-  // ====== 短语切分翻译（本版核心增强）======
-  // 用捕获组切分：奇数下标是英文片段，偶数下标是「它前面的分隔符」，
-  // 这样分隔符（空格/标点）始终跟着它所属的片段，不会变成独立片段导致重复空格。
-  var SPLIT_RE = /([A-Za-z][A-Za-z'’.\-]*)/;
-
+  // ====== 短语切分翻译（O(L) Trie + 严格模式零分配早停，100% 语义等价）======
   /**
-   * 在一段连续英文里做贪心最长匹配。
-   * 返回 { text: 已翻译片段, tail: 未能识别的残留原文 }
-   * 关键：tail 必须原样返回，否则严格模式无法发现"中英混杂"。
+   * 在一段连续英文里做贪心最长匹配（基于惰性构建的前缀 Trie，O(L) 零 substr 分配）。
+   * 严格模式下一旦遇到未命中的 ASCII 字母立刻返回 null 早停。
    */
-  function matchRun(text) {
-    // 快路径：O(1) 哈希精确命中整个英文词片段
-    if (Object.prototype.hasOwnProperty.call(dict, text)) {
-      return { text: dict[text], tail: '' };
+  function matchRun(text, strictMode) {
+    var exact = dict[text];
+    if (exact !== undefined) {
+      return { text: exact, tail: '' };
     }
+    var len = text.length;
+    // 快路径：严格模式下若单词不含 ' ’ . -，不可能在内部形成词边界匹配，首个字母必进 tail → 立即失败
+    if (strictMode) {
+      var hasPunct = false;
+      for (var p = 0; p < len; p++) {
+        var pc = text.charCodeAt(p);
+        if (pc === 39 || pc === 8217 || pc === 46 || pc === 45) { hasPunct = true; break; }
+      }
+      if (!hasPunct) return null;
+    }
+    var trie = getSingleWordTrie();
     var produced = '', tail = '', i = 0, guard = 0;
-    while (i < text.length && guard++ < 128) {
-      var best = null;
-      var bucket = singleWordBuckets[text.charAt(i)];
-      if (bucket) {
-        var rem = text.length - i;
-        for (var j = 0; j < bucket.length; j++) {
-          var k = bucket[j];
-          if (k.length > rem) continue;
-          if (text.substr(i, k.length) !== k) continue;
-          var after = text.charAt(i + k.length);
-          if (after && /[A-Za-z0-9]/.test(after)) continue;   // 必须在词边界结束
-          best = k;                                           // 已按长度降序，首个命中即最长
-          break;
+    while (i < len && guard++ < 128) {
+      var node = trie;
+      var bestVal = null;
+      var bestEnd = -1;
+      for (var j = i; j < len; j++) {
+        node = node[text.charCodeAt(j)];
+        if (!node) break;
+        if (node.$ !== undefined) {
+          var nextIdx = j + 1;
+          if (nextIdx >= len || !isAsciiAlphaNum(text.charCodeAt(nextIdx))) {
+            bestVal = node.$;
+            bestEnd = nextIdx;
+          }
         }
       }
-      if (best) { produced += dict[best]; i += best.length; }
-      else {
-        // 未命中：原样收进 tail，保证「原文 = produced + tail」
+      if (bestVal !== null) {
+        produced += bestVal;
+        i = bestEnd;
+      } else {
+        var chCode = text.charCodeAt(i);
+        // 严格模式早停：未命中字符为 ASCII 字母时，remAlpha 必然含字母，整串必放弃
+        if (strictMode && isAsciiAlpha(chCode)) return null;
         tail += text.charAt(i);
         i++;
       }
@@ -199,64 +345,73 @@
   }
 
   /**
-   * 整串翻译：按「英文片段 / 前导分隔符」配对处理。
-   *
-   * 拼接规则（决定空格保留与否）：
-   *   · 两侧都是我方译文 → 直接粘连（"对话"+"历史" = "对话历史"）
-   *   · 未命中的原始英文夹在中间 → 两侧补空格（"设置 in 设置"）
-   *   · 原文里译文前面的标点 / 空格 → 原样保留（"加载, 更早的"）
-   *   · 其余情况紧凑拼接，避免出现重复空格
-   *
-   * 严格模式（默认）：只要还有英文残留就整串放弃，绝不产出中英混杂。
+   * 整串翻译：纯游标流式扫描「英文片段 / 前导分隔符」，绝不预先 split 整句。
+   * 严格模式（默认）：第 1 个无法完全翻译的英文词直接早停返回 null，零数组分配。
    */
   function translatePhrase(src) {
-    var parts = src.split(SPLIT_RE);
-    var out = '', leftover = '', changed = false;
-    var seg = [];   // {t: 片段文本, tr: 是否我方译文, sep: 是否带原文前导分隔符}
+    var strictMode = !CFG.allowPartialPhrases;
+    var len = src.length;
+    var pos = 0;
+    var seg = null;
+    var leftoverHasAlphaNum = false;
 
-    for (var i = 1; i < parts.length; i += 2) {
-      var p = parts[i];                     // 英文片段（奇数下标）
-      var lead = parts[i - 1] || '';        // 它前面的分隔符（偶数下标）
-      var r = matchRun(p);
-      changed = true;
+    while (pos < len) {
+      // 查找下一个英文片段起点 [A-Za-z]
+      var wordStart = pos;
+      while (wordStart < len && !isAsciiAlpha(src.charCodeAt(wordStart))) wordStart++;
+      if (wordStart >= len) break;
+
+      // 延伸英文片段终点 [A-Za-z'’.\-]*
+      var wordEnd = wordStart + 1;
+      while (wordEnd < len && isPhraseWordTail(src.charCodeAt(wordEnd))) wordEnd++;
+
+      var word = src.slice(wordStart, wordEnd);
+      var r = matchRun(word, strictMode);
+      if (r === null) return null;
+
+      var lead = wordStart > pos ? src.slice(pos, wordStart) : '';
+      if (!seg) seg = [];
       if (r.text) seg.push({ t: r.text, tr: true, sep: lead });
       if (r.tail) {
-        var remAlpha = r.tail.replace(/\d+/g, '');   // 纯数字是运行时动态值，不算混杂
-        if (!CFG.allowPartialPhrases && /[A-Za-z0-9]/.test(remAlpha)) return null;  // 严格模式早停
+        if (!leftoverHasAlphaNum) {
+          for (var ti = 0; ti < r.tail.length; ti++) {
+            if (isAsciiAlpha(r.tail.charCodeAt(ti))) { leftoverHasAlphaNum = true; break; }
+          }
+        }
+        if (strictMode && leftoverHasAlphaNum) return null;
         seg.push({ t: r.tail, tr: false, sep: r.text ? '' : lead });
-        leftover += remAlpha;
       }
+      pos = wordEnd;
     }
-    if (!changed || !seg.length) return null;
-    if (!CFG.allowPartialPhrases && /[A-Za-z0-9]/.test(leftover)) return null;
 
-    // 关键：原文里的空格（sep）不能无条件保留。
-    // 英文靠空格分词，但中文不需要 —— "Conversation History" 的两段各自译为
-    // 「对话」「历史」，中间那个原文空格必须丢掉，否则渲染成「对话 历史」。
-    // 规则：相邻两侧都是我方译文，分隔符仅为纯空白，且交界处是中文/数字，就去掉空格。
+    if (!seg || !seg.length) return null;
+    if (strictMode && leftoverHasAlphaNum) return null;
+
+    var out = '';
     for (var k = 0; k < seg.length; k++) {
       var s = seg[k];
       if (k > 0) {
         var prev = seg[k - 1];
-        var prevCh = out.slice(-1);
-        var nextCh = s.t.charAt(0);
-        var sepIsBlank = !s.sep || /^\s+$/.test(s.sep);
-        var collapse = prev.tr && s.tr && sepIsBlank && /[\u4e00-\u9fa5\d]/.test(prevCh) && /[\u4e00-\u9fa5\d]/.test(nextCh);
+        var prevCh = out.length ? out.charCodeAt(out.length - 1) : 0;
+        var nextCh = s.t.length ? s.t.charCodeAt(0) : 0;
+        var sepIsBlank = !s.sep || isBlankStr(s.sep);
+        var collapse = prev.tr && s.tr && sepIsBlank && isCjkOrDigit(prevCh) && isCjkOrDigit(nextCh);
         if (collapse) {
-          out = out.replace(/\s+$/, '');
+          var endTrim = out.length;
+          while (endTrim > 0 && isBlankStr(out.charAt(endTrim - 1))) endTrim--;
+          if (endTrim < out.length) out = out.slice(0, endTrim);
         } else if (s.sep) {
-          out += s.sep;                       // 原文的分隔符照旧保留
+          out += s.sep;
         }
       } else if (s.sep) {
         out += s.sep;
       }
       out += s.t;
     }
-    // 保留最后一个英文片段之后的尾部标点（如 "Settings:" → "设置:"）
-    var trail = parts[parts.length - 1];
-    if (trail) out += trail;
-    // 中文之间不留空格（兜底）
-    out = out.replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, '$1');
+    if (pos < len) out += src.slice(pos);
+    if (out.indexOf(' ') !== -1 || out.indexOf('\n') !== -1 || out.indexOf('\t') !== -1 || out.indexOf('\r') !== -1) {
+      out = out.replace(CJK_SPACE_RE, '$1');
+    }
     return out.trim();
   }
 
@@ -277,10 +432,10 @@
   }
 
   function lookupWord(w) {
-    if (Object.prototype.hasOwnProperty.call(dict, w)) return dict[w];
-    var wl = w.toLowerCase();
-    if (Object.prototype.hasOwnProperty.call(dictLower, wl)) return dictLower[wl];
-    return w;
+    var hit = dict[w];
+    if (hit !== undefined) return hit;
+    var wl = getDictLower()[w.toLowerCase()];
+    return wl !== undefined ? wl : w;
   }
 
   // ====== 正则模式匹配：处理含动态数字/时间的 UI 文本 ======
@@ -504,23 +659,60 @@
     [/^(\d+)mo$/, function(m) { return m[1] + '个月'; }],
   ];
 
-  // 按首字符对 PATTERNS 建立轻量索引桶，避免未命中文本线性扫描全部 ~165 条正则
-  var patternBuckets = {};
+  // 按前 2 字符编码 (c0<<7)|c1 + 静态字面前缀对 PATTERNS 建立双字符索引桶，99% 未命中文本 1 次查表直接返回 null
+  var patternBuckets2 = Object.create(null);
+  var patternBuckets1 = Object.create(null);
   var patternDigit = [];
   var patternAny = [];
   (function buildPatternIndex() {
+    var QUANT = { '?': 1, '*': 1, '+': 1, '|': 1, '{': 1 };
+    function extractStaticPrefix(src) {
+      if (!src || src.charAt(0) !== '^') return '';
+      var out = '';
+      var i = 1, n = src.length;
+      while (i < n) {
+        var ch = src.charAt(i);
+        var lit = null;
+        var step = 1;
+        if (ch === '\\' && i + 1 < n) {
+          var nxt = src.charAt(i + 1);
+          if (nxt === '(' || nxt === ')' || nxt === '.' || nxt === '/' || nxt === '?' || nxt === '-') {
+            lit = nxt;
+            step = 2;
+          } else {
+            break;
+          }
+        } else if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+                   ch === ' ' || ch === ':' || ch === ',' || ch === "'" || ch === '"' || ch === '-' || ch === '&') {
+          lit = ch;
+        } else {
+          break;
+        }
+        var afterCh = (i + step < n) ? src.charAt(i + step) : '';
+        if (afterCh && QUANT[afterCh]) break;
+        out += lit;
+        i += step;
+      }
+      return out;
+    }
     for (var i = 0; i < PATTERNS.length; i++) {
       var item = PATTERNS[i];
-      var src = item[0].source;
-      var mAlpha = src.match(/^\^([A-Za-z])(?![?*+|])/);
-      if (mAlpha) {
-        var ch = mAlpha[1];
-        if (!patternBuckets[ch]) patternBuckets[ch] = [];
-        patternBuckets[ch].push(item);
+      var re = item[0];
+      var src = re.source;
+      var prefix = re.ignoreCase ? '' : extractStaticPrefix(src);
+      var entry = [re, item[1], prefix, prefix.length];
+      if (prefix.length >= 2) {
+        var key2 = prefix.slice(0, 2);
+        if (!patternBuckets2[key2]) patternBuckets2[key2] = [];
+        patternBuckets2[key2].push(entry);
+      } else if (prefix.length === 1) {
+        var key1 = prefix.charCodeAt(0);
+        if (!patternBuckets1[key1]) patternBuckets1[key1] = [];
+        patternBuckets1[key1].push(entry);
       } else if (/^\^\((?:\\d|\[\\d)/.test(src)) {
-        patternDigit.push(item);
+        patternDigit.push(entry);
       } else {
-        patternAny.push(item);
+        patternAny.push(entry);
       }
     }
   })();
@@ -530,12 +722,23 @@
   var COMPACT_TIME_UNITS = { s: '秒', m: '分钟', h: '小时', d: '天', w: '周', y: '年' };
   var UNICODE_SPACE_RE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/;
   var UNICODE_SPACE_G_RE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;
+  var SPLIT_MULTI_SPACE_RE = /\s+/g;
+  var TWO_ALPHA_RE = /[A-Za-z]{2,}/;
+  var ATTR_SEL = '[placeholder],[title],[aria-label],[data-tooltip]';
 
   function isSidebarOrTimeEl(el) {
     if (!el) return false;
     if (el.tagName === 'TIME') return true;
     try {
-      if (el.closest && el.closest('aside, nav, [class*="sidebar"], [data-sidebar]')) return true;
+      var p = el;
+      while (p && p.nodeType === 1) {
+        var tag = p.tagName;
+        if (tag === 'ASIDE' || tag === 'NAV') return true;
+        if (p.hasAttribute && p.hasAttribute('data-sidebar')) return true;
+        var cls = p.className;
+        if (typeof cls === 'string' && cls.indexOf('sidebar') !== -1) return true;
+        p = p.parentElement;
+      }
       // 左侧 280px 内的窄文本标签（如侧边栏对话时间列）
       if (el.tagName === 'SPAN' && el.getBoundingClientRect) {
         var r = el.getBoundingClientRect();
@@ -548,65 +751,121 @@
   function tryCompactTime(text, parentEl) {
     // 关键：必须先匹配极简时长格式再检测元素位置，避免对页面 99% 的普通 <span> 触发 getBoundingClientRect() 强制同步回流
     var trimmed = String(text).trim();
-    if (trimmed.length < 2 || trimmed.length > 5) return null;
-    var m = trimmed.match(COMPACT_TIME_RE);
+    var len = trimmed.length;
+    if (len < 2 || len > 5) return null;
+    var c0 = trimmed.charCodeAt(0);
+    if (c0 < 48 || c0 > 57) return null;
+    var m = COMPACT_TIME_RE.exec(trimmed);
     if (!m) return null;
     if (!isSidebarOrTimeEl(parentEl)) return null;
-    return text.replace(trimmed, m[1] + COMPACT_TIME_UNITS[m[2]]);
+    return replaceTrimmed(text, trimmed, m[1] + COMPACT_TIME_UNITS[m[2]]);
   }
 
   function tryPatternMatch(text) {
-    var ch = text.charAt(0);
-    var list = (ch >= '0' && ch <= '9') ? patternDigit : patternBuckets[ch];
-    if (list) {
-      for (var i = 0; i < list.length; i++) {
-        var m = text.match(list[i][0]);
-        if (m) return list[i][1](m);
+    var tlen = text.length;
+    var c0 = text.charCodeAt(0);
+    if ((c0 >= 48 && c0 <= 57) || c0 === 46) {
+      for (var d = 0, dn = patternDigit.length; d < dn; d++) {
+        var md = patternDigit[d][0].exec(text);
+        if (md) return patternDigit[d][1](md);
+      }
+    } else {
+      if (tlen >= 2) {
+        var list2 = patternBuckets2[text.slice(0, 2)];
+        if (list2) {
+          for (var i = 0, n = list2.length; i < n; i++) {
+            var ent = list2[i];
+            var plen = ent[3];
+            if (plen > 2 && (tlen < plen || text.slice(0, plen) !== ent[2])) continue;
+            var m = ent[0].exec(text);
+            if (m) return ent[1](m);
+          }
+        }
+      }
+      var list1 = patternBuckets1[c0];
+      if (list1) {
+        for (var k = 0, kn = list1.length; k < kn; k++) {
+          var m1 = list1[k][0].exec(text);
+          if (m1) return list1[k][1](m1);
+        }
       }
     }
-    for (var j = 0; j < patternAny.length; j++) {
-      var m2 = text.match(patternAny[j][0]);
-      if (m2) return patternAny[j][1](m2);
+    if (patternAny.length) {
+      for (var j = 0; j < patternAny.length; j++) {
+        var m2 = patternAny[j][0].exec(text);
+        if (m2) return patternAny[j][1](m2);
+      }
     }
     return null;
   }
 
+  // 有界翻译结果缓存（LRU/FIFO 淘汰，重复 UI 文案与重复未命中英文 O(1) 纳秒级返回）
+  var TRANSLATE_CACHE_MAX = 4096;
+  var translateCache = (typeof Map === 'function') ? new Map() : null;
+  function cacheTranslate(key, val) {
+    if (!translateCache || key.length > 256) return val;
+    if (translateCache.size >= TRANSLATE_CACHE_MAX) {
+      // 淘汰最早插入的 1024 条，保留近期热词
+      var iter = translateCache.keys();
+      for (var d = 0; d < 1024; d++) {
+        var next = iter.next();
+        if (next.done) break;
+        translateCache.delete(next.value);
+      }
+    }
+    translateCache.set(key, val);
+    return val;
+  }
+
   function tryTranslate(text) {
     if (!text) return null;
-    var raw = String(text);
-    // 快路径：纯中文、数字或符号直接跳过，避免无意义的 Unicode 空白正则替换与字符串分配
-    if (!/[a-zA-Z]/.test(raw)) return null;
-    // 关键：把不换行空格(U+00A0/U+202F/U+2007)与其它 Unicode 空白统一成普通空格。
-    // Antigravity 的不少设置标签用的是 U+00A0（如 "Queued Messages"、"Prevent Sleep"），
-    // 不归一化就会导致词典键匹配不上——原版 observer.js 在这里全军覆没。
-    var normalized = UNICODE_SPACE_RE.test(raw) ? raw.replace(UNICODE_SPACE_G_RE, ' ') : raw;
-    var trimmed = normalized.trim();
-    if (!trimmed || trimmed.length < 2) return null;
+    var raw = typeof text === 'string' ? text : String(text);
+    var rlen = raw.length;
+    if (rlen < 2) return null;
+    if (translateCache && rlen <= 256) {
+      var cached = translateCache.get(raw);
+      if (cached !== undefined) return cached;
+    }
+    // 超长段落 O(1) 截断：既不可能命中任何精确词条，又超过 240 正则/短语上限
+    if (rlen > maxDictKeyLen + 16 && rlen > 260) return null;
+    // 单遍扫描：同时检测 ASCII 字母、大写字母、非 ASCII 空白字符（免去无意义的正则调用）
+    var flags = scanAsciiFlags(raw);
+    if ((flags & 1) === 0) return null;
+
+    // 仅当含 >=0xA0 字符时才检查并归一化 Unicode 空白（U+00A0/U+202F/U+2007 等）
+    var normalized = (flags & 4) && UNICODE_SPACE_RE.test(raw) ? raw.replace(UNICODE_SPACE_G_RE, ' ') : raw;
+    var trimmed = (normalized.charCodeAt(0) <= 32 || normalized.charCodeAt(normalized.length - 1) <= 32)
+      ? normalized.trim() : normalized;
+    var tlen = trimmed.length;
+    if (tlen < 2) return cacheTranslate(raw, null);
 
     // 1) 精确命中（与原版行为一致，只是先做了空白归一化）
-    if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {
-      return normalized.replace(trimmed, dict[trimmed]);
+    var exact = dict[trimmed];
+    if (exact !== undefined) {
+      return cacheTranslate(raw, replaceTrimmed(normalized, trimmed, exact));
     }
+    var hasSpace = trimmed.indexOf(' ') !== -1;
     // 1.2) 大小写不敏感精确兜底（如 "Voice mode" 命中 "Voice Mode"）
     // 关键保护：纯小写单词（如斜杠命令名 compact / browser / plan）绝不走大小写兜底，
     // 防止 /compact、/browser、/plan 等命令名被误翻成中文。
-    if ((trimmed.length >= 4 || trimmed.indexOf(' ') !== -1) && !/^[a-z0-9_-]+$/.test(trimmed)) {
-      var lower = trimmed.toLowerCase();
-      if (Object.prototype.hasOwnProperty.call(dictLower, lower)) {
-        return normalized.replace(trimmed, dictLower[lower]);
+    if ((tlen >= 4 || hasSpace) && !isAsciiLowerSlug(trimmed)) {
+      var lowerKey = (flags & 2) ? trimmed.toLowerCase() : trimmed;
+      var lowerHit = getDictLower()[lowerKey];
+      if (lowerHit !== undefined) {
+        return cacheTranslate(raw, replaceTrimmed(normalized, trimmed, lowerHit));
       }
     }
     // 前置长度与代码/数据拦截：避免长段英文正文或代码路径进入正则与短语切分
-    if (trimmed.length > 240) return null;
-    if (looksLikeCode(trimmed) || looksLikeData(trimmed)) return null;
+    if (tlen > 240) return cacheTranslate(raw, null);
+    if (looksLikeCode(trimmed, hasSpace) || looksLikeData(trimmed, hasSpace)) return cacheTranslate(raw, null);
     // 1.5) 正则模式匹配：处理含动态数字/时间的 UI 文本
     var patternResult = tryPatternMatch(trimmed);
     if (patternResult !== null) {
-      return normalized.replace(trimmed, patternResult);
+      return cacheTranslate(raw, replaceTrimmed(normalized, trimmed, patternResult));
     }
     // 2) 短语切分兜底（原版在这里直接放弃）
-    if (trimmed.length > 120) return null;          // 长句几乎不可能是 UI 文案
-    return translatePhrase(normalized);
+    if (tlen > 120) return cacheTranslate(raw, null);          // 长句几乎不可能是 UI 文案
+    return cacheTranslate(raw, translatePhrase(normalized));
   }
 
   // ====== 状态 ======
@@ -617,17 +876,24 @@
   // 原文登记表：用于「关掉翻译时还原英文」。WeakMap 无法遍历，故用 Map。
   var textOrigins = (typeof Map === 'function') ? new Map() : null;
   var attrOrigins = (typeof Map === 'function') ? new Map() : null;
+  var lastFailedSplitParent = null;
+
+  function hasModelSelectorAncestor(el) {
+    var p = el;
+    while (p && p.nodeType === 1) {
+      if (p.getAttribute && p.getAttribute('data-testid') === 'model-selector-trigger') return true;
+      p = p.parentElement;
+    }
+    return false;
+  }
 
   // ====== 跨文本节点整句修复（如 React 拆分的 "No " + "automations" + " yet"）======
   var INLINE_CONTAINER_TAGS = { P: 1, DIV: 1, SPAN: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, LABEL: 1, LI: 1 };
-  function tryTranslateSplitContainer(el) {
+  function tryTranslateSplitContainer(el, parentVerified) {
     if (!el || el.nodeType !== 1 || !INLINE_CONTAINER_TAGS[el.tagName]) return false;
-    if (isSkippableParent(el)) return false;
-    // 保护模型选择器内部多节点（模型名 + 思考档位），避免干扰 React diff 更新
-    try { if (el.closest && el.closest('[data-testid="model-selector-trigger"]')) return false; } catch (e) {}
     var children = el.childNodes;
     if (!children || children.length < 2 || children.length > 6) return false;
-    // 只处理全部由纯文本节点或注释节点组成的容器（不破坏包含按钮/图标/链接的子元素）
+    // 只处理全部由纯文本节点或注释节点组成的容器（先做最廉价的节点类型检查，避免无效祖先遍历）
     var textNodes = [];
     for (var i = 0; i < children.length; i++) {
       var c = children[i];
@@ -635,11 +901,13 @@
       else if (c.nodeType !== 8) return false;
     }
     if (textNodes.length < 2) return false;
+    if (!parentVerified && isSkippableParent(el)) return false;
+
     var combined = '';
     var origList = [];
     for (var j = 0; j < textNodes.length; j++) {
       var tn0 = textNodes[j];
-      var curPart = tn0.textContent || '';
+      var curPart = tn0.nodeValue !== undefined ? (tn0.nodeValue || '') : (tn0.textContent || '');
       // 若其中个别文本节点先前已被单独翻成中文，拼接前还原其首次登记的英文原文，避免中英混杂失配
       if (textOrigin && textOrigin.get(tn0) === curPart && textOrigins && textOrigins.has(tn0)) {
         curPart = textOrigins.get(tn0);
@@ -647,20 +915,29 @@
       origList.push(curPart);
       combined += curPart;
     }
-    var trimmed = combined.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!trimmed || trimmed.length > 180 || !/[A-Za-z]{2,}/.test(trimmed)) return false;
+    var normComb = UNICODE_SPACE_RE.test(combined) ? combined.replace(UNICODE_SPACE_G_RE, ' ') : combined;
+    var trimmed = normComb.replace(SPLIT_MULTI_SPACE_RE, ' ').trim();
+    if (!trimmed || trimmed.length > 180 || !TWO_ALPHA_RE.test(trimmed)) return false;
 
-    var res = null;
-    if (Object.prototype.hasOwnProperty.call(dict, trimmed)) res = dict[trimmed];
-    else if (Object.prototype.hasOwnProperty.call(dictLower, trimmed.toLowerCase())) res = dictLower[trimmed.toLowerCase()];
-    else res = tryPatternMatch(trimmed);
+    var res = dict[trimmed];
+    if (res === undefined) {
+      if ((trimmed.length >= 4 || trimmed.indexOf(' ') !== -1) && !isAsciiLowerSlug(trimmed)) {
+        var lw = getDictLower()[trimmed.toLowerCase()];
+        if (lw !== undefined) res = lw;
+      }
+      if (res === undefined) res = tryPatternMatch(trimmed);
+    }
 
-    if (res === null || res === trimmed) return false;
+    if (res === undefined || res === null || res === trimmed) return false;
+    // 仅在真正命中词典准备改写时，才检查是否位于模型选择器内部（99.9% 未命中拆句零 getAttribute 回溯）
+    if (hasModelSelectorAncestor(el)) return false;
     for (var k = 0; k < textNodes.length; k++) {
       var tn = textNodes[k];
       if (textOrigins) textOrigins.set(tn, origList[k]);
-      tn.textContent = (k === 0) ? res : '';
-      if (textOrigin) textOrigin.set(tn, tn.textContent);
+      var nextVal = (k === 0) ? res : '';
+      if (tn.nodeValue !== undefined) tn.nodeValue = nextVal;
+      else tn.textContent = nextVal;
+      if (textOrigin) textOrigin.set(tn, nextVal);
       if (textSeen) textSeen.add(tn);
     }
     touchedText++;
@@ -696,9 +973,9 @@
   }
 
   // ====== 文本节点 ======
-  function processTextNode(node) {
+  function processTextNode(node, parentVerified) {
     if (!node || node.nodeType !== 3) return;
-    var cur = node.textContent || '';
+    var cur = node.nodeValue !== undefined ? (node.nodeValue || '') : (node.textContent || '');
 
     // 我方写入过，且当前值仍是我方写入值 → 是我们自己造成的变更，跳过
     if (textOrigin) {
@@ -708,7 +985,17 @@
       return;
     }
 
-    if (!/[a-zA-Z]/.test(cur)) {
+    var parent = node.parentElement;
+    if (cur.length < 2 || !hasAsciiAlpha(cur)) {
+      // 关键修复：若该节点曾属于已翻译拆句容器（如 "Show " + "3" + " earlier steps" 中数字 "3" 更新为 "4"），
+      // 不能因不含字母直接早退，必须先触发容器重拼重译，防止界面残留旧数字或中英错位。
+      if (parent && parent.childNodes && parent.childNodes.length > 1 && parent !== lastFailedSplitParent &&
+          ((textOrigin && textOrigin.has(node)) || (textOrigins && textOrigins.has(node)))) {
+        if (tryTranslateSplitContainer(parent, parentVerified)) {
+          lastFailedSplitParent = null;
+          return;
+        }
+      }
       if (textOrigins && textOrigins.has(node)) textOrigins.delete(node);
       if (textOrigin) textOrigin.set(node, cur);
       if (textSeen) textSeen.add(node);
@@ -716,20 +1003,23 @@
       return;
     }
 
-    var parent = node.parentElement;
-    if (isSkippableParent(parent)) {
+    if (!parentVerified && isSkippableParent(parent)) {
       if (textSeen) textSeen.add(node);
       return;
     }
 
     // 优先尝试跨节点整句匹配（防止 "No " + "automations" + " yet" 被拆翻）
-    if (parent && parent.childNodes && parent.childNodes.length > 1) {
-      if (tryTranslateSplitContainer(parent)) return;
+    if (parent && parent.childNodes && parent.childNodes.length > 1 && parent !== lastFailedSplitParent) {
+      if (tryTranslateSplitContainer(parent, parentVerified)) {
+        lastFailedSplitParent = null;
+        return;
+      }
+      lastFailedSplitParent = parent;
     }
 
     // 极短高歧义词保护：若包含相邻拆句节点或带前后空格，严禁单独翻译（防 "No " → "否 "）
     var trimmedCur = cur.trim();
-    if (AMBIGUOUS_SHORT[trimmedCur]) {
+    if (trimmedCur.length <= 3 && AMBIGUOUS_SHORT[trimmedCur]) {
       var hasSiblingText = parent && parent.childNodes && parent.childNodes.length > 1;
       if (hasSiblingText || cur !== trimmedCur) {
         if (textOrigins && textOrigins.has(node)) textOrigins.delete(node);
@@ -741,10 +1031,13 @@
 
     var result = tryTranslate(cur);
     if (result === null) result = tryCompactTime(cur, parent);
-    result = fixContextualLabel(cur, trimmedCur, result, parent);
+    if (trimmedCur === 'New' || trimmedCur === 'Free') {
+      result = fixContextualLabel(cur, trimmedCur, result, parent);
+    }
     if (result !== null && result !== cur) {
       if (textOrigins) textOrigins.set(node, cur);   // 始终记录当前译文对应的最新英文原文，防 React 复用节点还原出过时文本
-      node.textContent = result;
+      if (node.nodeValue !== undefined) node.nodeValue = result;
+      else node.textContent = result;
       touchedText++;
       if (textOrigin) textOrigin.set(node, result);
     } else {
@@ -756,26 +1049,39 @@
   }
 
   // ====== 元素属性 ======
-  function processElementAttrs(el) {
+  function processElementAttrs(el, ancestorsVerified) {
     if (!el || el.nodeType !== 1 || !el.getAttribute) return;
-    // 快路径：绝大多数元素不带可翻译属性，先检测属性值再做 closest() 祖先回溯，避免全页空转
+    if (el.hasAttributes && !el.hasAttributes()) {
+      // 若元素曾登记过属性原文后被框架移除了全部属性，必须同步清理旧登记，防止切英文时凭空复活旧属性
+      if (attrOrigin) attrOrigin.delete(el);
+      if (attrOrigins) attrOrigins.delete(el);
+      return;
+    }
+    // 快路径：绝大多数元素不带可翻译属性，先检测属性值再做祖先回溯，避免全页空转
     var hits = null;
     var store = attrOrigin ? attrOrigin.get(el) : null;
+    var origMap = attrOrigins ? attrOrigins.get(el) : null;
     for (var i = 0; i < TR_ATTRS.length; i++) {
       var name = TR_ATTRS[i];
       var val = el.getAttribute(name);
-      if (!val) continue;
+      if (!val) {
+        // 属性被框架移除或清空：同步清除历史缓存，避免还原英文时写回已删除的属性
+        if (store && (name in store)) delete store[name];
+        if (origMap && (name in origMap)) delete origMap[name];
+        continue;
+      }
       var trimmed = val.trim();
-      if (trimmed.length < 2) continue;
+      if (trimmed.length < 2) {
+        if (store && (name in store)) delete store[name];
+        if (origMap && (name in origMap)) delete origMap[name];
+        continue;
+      }
       if (store && store[name] === trimmed) continue;   // 我方写入或已缓存未命中 → 跳过
       if (!hits) hits = [];
       hits.push([name, val, trimmed]);
     }
     if (!hits) return;
-    if (isPrunableElement(el)) return;
-    try {
-      if (el.closest && el.closest(PRUNE_ANCESTOR_SEL)) return;
-    } catch (e) {}
+    if (!ancestorsVerified && hasPrunedAncestor(el, null)) return;
     for (var j = 0; j < hits.length; j++) {
       var item = hits[j];
       var attrName = item[0], rawVal = item[1], trimVal = item[2];
@@ -807,42 +1113,58 @@
     }
   }
 
-  // ====== 剪枝遍历器：整棵跳过代码块、SVG 与小组件，减少遍历开销并杜绝代码 token 误翻 ======
-  var PRUNE_NODE_FILTER = {
-    acceptNode: function(node) {
-      if (node.nodeType === 1 && isPrunableElement(node)) {
-        return NodeFilter.FILTER_REJECT;
-      }
-      return NodeFilter.FILTER_ACCEPT;
+  // ====== 零回调纯 JS 剪枝游标 + 原生 C++ 批量属性提取（彻底消除 TreeWalker 跨界回调与全量 getAttribute）======
+  function nextDomNode(cur, root, skipChildren) {
+    if (!skipChildren && cur.firstChild) return cur.firstChild;
+    while (cur && cur !== root) {
+      if (cur.nextSibling) return cur.nextSibling;
+      cur = cur.parentNode;
     }
-  };
-  function createPrunedWalker(root) {
-    return document.createTreeWalker(
-      root,
-      NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
-      PRUNE_NODE_FILTER,
-      false
-    );
+    return null;
+  }
+
+  function translateSubtreeAttrs(root) {
+    if (root.nodeType === 1) processElementAttrs(root, true);
+    if (!root.querySelectorAll) return;
+    // 无子元素的叶子节点直接跳过 querySelectorAll
+    if (root.children && root.children.length === 0) return;
+    var attrEls = root.querySelectorAll(ATTR_SEL);
+    for (var i = 0, n = attrEls.length; i < n; i++) {
+      var el = attrEls[i];
+      if (!hasPrunedAncestor(el, root)) {
+        processElementAttrs(el, true);
+      }
+    }
   }
 
   // ====== 遍历 ======
   function walkAndTranslate(root, deadline) {
     if (!root) return;
-    if (root.nodeType === 3) { processTextNode(root); return; }
+    if (root.nodeType === 3) { processTextNode(root, false); return; }
     if (root.nodeType !== 1 && root.nodeType !== 11) return;
-    if (root.nodeType === 1 && isPrunableElement(root)) return;
+    if (root.nodeType === 1 && hasPrunedAncestor(root, null)) return;
 
-    if (root.nodeType === 1) processElementAttrs(root);
+    translateSubtreeAttrs(root);
+    if (root.nodeType === 1 && isSkippableParent(root)) return;
 
-    var walker = createPrunedWalker(root);
-    var n, scanned = 0;
-    while ((n = walker.nextNode())) {
+    lastFailedSplitParent = null;
+    var cur = root.firstChild;
+    var scanned = 0;
+    while (cur) {
       if (window.__agy_zh_enabled === false) return;
       if (++scanned > CFG.maxScanNodes) break;
       if (deadline && (scanned & 255) === 0 && Date.now() > deadline) break;
-      if (n.nodeType === 3) processTextNode(n);
-      else processElementAttrs(n);
+      var nt = cur.nodeType;
+      if (nt === 3) {
+        processTextNode(cur, true);
+        cur = nextDomNode(cur, root, true);
+      } else if (nt === 1) {
+        cur = nextDomNode(cur, root, isSkippableSubtreeForText(cur));
+      } else {
+        cur = nextDomNode(cur, root, true);
+      }
     }
+    lastFailedSplitParent = null;
   }
 
   // ====== 批量队列：O(1) 游标队列 + 可中断续扫 + rAF 优先调度（绝不丢弃超预算子树）======
@@ -869,6 +1191,7 @@
     scheduled = false;
     if (window.__agy_zh_enabled === false) return;
     var deadline = Date.now() + CFG.budgetMs;
+    lastFailedSplitParent = null;
     while (pendingHead < pending.length) {
       if (window.__agy_zh_enabled === false) return;
       var task = pending[pendingHead];
@@ -878,7 +1201,7 @@
         continue;
       }
       if (node.nodeType === 3) {
-        processTextNode(node);
+        processTextNode(node, false);
         advancePending(task);
         continue;
       }
@@ -886,35 +1209,49 @@
         advancePending(task);
         continue;
       }
-      if (node.nodeType === 1) {
-        var skipSub = isPrunableElement(node);
-        if (!skipSub && node.closest) {
-          try { if (node.closest(PRUNE_ANCESTOR_SEL)) skipSub = true; } catch (e) {}
-        }
-        if (skipSub) {
+      if (!task.started) {
+        task.started = true;
+        // 开始遍历后立即解除挂载锁，确保后续异步追加到该容器内的子组件可正常入队
+        if (pendingMap && pendingMap.get(node) === task) pendingMap.delete(node);
+        if (node.nodeType === 1 && hasPrunedAncestor(node, null)) {
           advancePending(task);
           continue;
         }
+        translateSubtreeAttrs(node);
+        if (node.nodeType === 1 && isSkippableParent(node)) {
+          advancePending(task);
+          continue;
+        }
+        task.cursor = node.firstChild;
       }
-      if (!task.walker) {
-        if (node.nodeType === 1) processElementAttrs(node);
-        task.walker = createPrunedWalker(node);
-        // 开始遍历后立即解除挂载锁，确保后续异步追加到该容器内的子组件可正常入队
-        if (pendingMap && pendingMap.get(node) === task) pendingMap.delete(node);
+      var cur = task.cursor;
+      // 续扫防越界：若中断期间游标节点被框架移出当前 task 根节点，优雅结束本任务
+      if (cur && node.contains && !node.contains(cur)) {
+        cur = null;
       }
-      var n, hitBudget = false;
-      while ((n = task.walker.nextNode())) {
+      var hitBudget = false;
+      var maxNodes = CFG.maxScanNodes * 4;
+      while (cur) {
         if (window.__agy_zh_enabled === false) return;
-        if (n.nodeType === 3) processTextNode(n);
-        else processElementAttrs(n);
+        if (cur.isConnected === false) { cur = null; break; }
+        var nt = cur.nodeType;
+        if (nt === 3) {
+          processTextNode(cur, true);
+          cur = nextDomNode(cur, node, true);
+        } else if (nt === 1) {
+          cur = nextDomNode(cur, node, isSkippableSubtreeForText(cur));
+        } else {
+          cur = nextDomNode(cur, node, true);
+        }
         if ((++task.scanned & 127) === 0 && Date.now() > deadline) {
           hitBudget = true;
           break;
         }
-        if (task.scanned >= CFG.maxScanNodes * 4) break;
+        if (task.scanned >= maxNodes) { cur = null; break; }
       }
-      if (hitBudget) {
-        // 保留当前 walker 游标在队头，下一帧无缝续扫，彻底消除切面板/开弹窗半截未翻
+      task.cursor = cur;
+      if (hitBudget && cur) {
+        // 保留当前游标在队头，下一帧无缝续扫，彻底消除切面板/开弹窗半截未翻
         schedule();
         syncStats();
         return;
@@ -926,6 +1263,7 @@
         return;
       }
     }
+    lastFailedSplitParent = null;
     syncStats();
   }
   function schedule() {
@@ -947,7 +1285,7 @@
       if (pendingMap.has(node)) return;
       if (node.parentNode && pendingMap.has(node.parentNode)) return;
     }
-    var task = { node: node, walker: null, scanned: 0 };
+    var task = { node: node, started: false, cursor: null, scanned: 0 };
     if (pendingMap) pendingMap.set(node, task);
     pending.push(task);
     schedule();
@@ -1007,14 +1345,19 @@
   var hudKeyHandler = null;
   var hudVisHandler = null;
   var hudAnchorBtn = null;
+  var hudVerifiedRow = null;
+  var anchorSearchDirty = true;
   var isRestoring = false;
-  var domDirty = true;
+  var fullRescanNeeded = false;
+  var hasMutationSinceRescan = false;
+  var lastFullRescanAt = Date.now();
   var lastPruneAt = 0;
   var pruneWatermark = 2000;
-  var rescanWalker = null;
+  var rescanCursor = null;
 
-  // DOM 流式输出实时测速状态
+  // DOM 流式输出实时测速状态（O(1) 头指针队列，零 shift() 数组搬移）
   var streamEvents = []; // [{t, tok}]
+  var streamHead = 0;
   var streamNodeLens = HAS_WEAKMAP ? new WeakMap() : null;
   var streamActive = false;
   var streamLastTps = null;
@@ -1022,6 +1365,14 @@
   var streamLastAt = 0;
   var streamWasWorking = false;
   var domWorkCache = { ts: 0, state: 'unknown' };
+  var cachedCancelBtn = null;
+  var cachedPermBtn = null;
+  var STOP_BTN_RE = /^(Cancel|Stop|Stop generating|Stop execution|Stop this agent|Stopping|Interrupt the agent|取消|停止$|停止生成|停止执行|停止此智能体|正在停止|中断智能体)/i;
+  var EXCLUDE_BTN_RE = /(Voice|语音|Editing|编辑|Side|侧边)/i;
+  var PERM_RUNNING_RE = /while the agent is running|智能体运行期间/i;
+  var ROUTE_UUID_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+  var LAST_ROUTE_PATH = '';
+  var LAST_ROUTE_ID = null;
 
   function escapeHtml(s) {
     return String(s === null || s === undefined ? '' : s)
@@ -1090,53 +1441,83 @@
     return cjk * 0.67 + rest * 0.25;
   }
 
-  var NON_CHAT_STREAM_SEL = '#__agy_metrics_host, aside, nav, [class*="sidebar"], [data-sidebar], [data-sidebar-row-id], [data-sidebar-section-id], .agy-row-actions, [contenteditable="true"], textarea, input, [role="dialog"], [role="menu"], [role="listbox"]';
+  var NON_CHAT_ROLES = { dialog: 1, menu: 1, listbox: 1 };
   function isInMainChatArea(el) {
     if (!el) return false;
     try {
-      if (el.id === '__agy_metrics_host' || el.isContentEditable) return false;
-      var tag = el.tagName;
-      if (tag === 'TEXTAREA' || tag === 'INPUT') return false;
-      if (el.closest && el.closest(NON_CHAT_STREAM_SEL)) return false;
+      var p = el;
+      while (p && p.nodeType === 1) {
+        if (p.id === '__agy_metrics_host' || p.isContentEditable) return false;
+        var tag = p.tagName;
+        if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'ASIDE' || tag === 'NAV') return false;
+        var cls = p.className;
+        if (typeof cls === 'string' && cls.length >= 7) {
+          if (cls.indexOf('sidebar') !== -1 || cls.indexOf('agy-row-actions') !== -1) return false;
+        }
+        if (p.getAttribute) {
+          var role = p.getAttribute('role');
+          if (role && NON_CHAT_ROLES[role]) return false;
+          if (p.hasAttribute && (p.hasAttribute('data-sidebar') || p.hasAttribute('data-sidebar-row-id') || p.hasAttribute('data-sidebar-section-id'))) return false;
+        }
+        p = p.parentElement;
+      }
     } catch (e) {}
     return true;
   }
 
+  function isPermBtnRunning(permBtn) {
+    if (permBtn.disabled || (permBtn.getAttribute && permBtn.getAttribute('aria-disabled') === 'true')) return true;
+    var pAria = (permBtn.getAttribute && permBtn.getAttribute('aria-label')) || '';
+    return pAria.length > 0 && PERM_RUNNING_RE.test(pAria);
+  }
+
   function detectDomWorkingState() {
     var now = Date.now();
-    if (now - domWorkCache.ts < 150) return domWorkCache.state;
+    if (now - domWorkCache.ts < 250) return domWorkCache.state;
     var state = 'unknown';
     var hasControlAnchor = false;
-    var STOP_RE = /^(Cancel|Stop|Stop generating|Stop execution|Stop this agent|Stopping|Interrupt the agent|取消|停止$|停止生成|停止执行|停止此智能体|正在停止|中断智能体)/i;
-    var EXCLUDE_RE = /(Voice|语音|Editing|编辑|Side|侧边)/i;
     try {
-      // 1) 最精准信号：Antigravity 输入框右下角运行态的取消/停止按钮（遍历防 SPA 隐藏页遮蔽）
-      if (document.querySelectorAll) {
-        var cancelBtns = document.querySelectorAll('[data-testid="input-cancel-button"]');
-        for (var ci = 0; ci < cancelBtns.length; ci++) {
-          if (isVisibleButton(cancelBtns[ci])) {
-            state = 'working';
-            break;
+      // 1) 快路径：优先复用缓存的取消/停止按钮引用；若已被 SPA 切页隐藏则清空缓存并重查，防止多页签漏检
+      if (cachedCancelBtn && cachedCancelBtn.isConnected && isVisibleButton(cachedCancelBtn)) {
+        state = 'working';
+      } else {
+        cachedCancelBtn = null;
+        if (document.querySelectorAll) {
+          var cancelBtns = document.querySelectorAll('[data-testid="input-cancel-button"]');
+          for (var ci = 0; ci < cancelBtns.length; ci++) {
+            if (isVisibleButton(cancelBtns[ci])) {
+              cachedCancelBtn = cancelBtns[ci];
+              state = 'working';
+              break;
+            }
           }
         }
       }
-      // 1.5) 用户在 AI 运行期间往输入框打字时，取消按钮会临时变成发送/排队箭头，
-      // 但权限选择按钮会保持 disabled 且 aria-label 提示 "while the agent is running"
-      if (state !== 'working' && document.querySelectorAll) {
-        var permBtns = document.querySelectorAll('[data-testid="permissions-selector-trigger"]');
-        for (var pi = 0; pi < permBtns.length; pi++) {
-          var permBtn = permBtns[pi];
-          if (!isVisibleButton(permBtn)) continue;
+      // 1.5) 权限选择按钮快路径（缓存引用，避免每次全页查询与强制回流）
+      if (state !== 'working') {
+        if (cachedPermBtn && cachedPermBtn.isConnected && isVisibleButton(cachedPermBtn)) {
           hasControlAnchor = true;
-          var pAria = permBtn.getAttribute('aria-label') || '';
-          if (permBtn.disabled || permBtn.getAttribute('aria-disabled') === 'true' || /while the agent is running|智能体运行期间/i.test(pAria)) {
-            state = 'working';
-            break;
+          if (isPermBtnRunning(cachedPermBtn)) state = 'working';
+        } else {
+          cachedPermBtn = null;
+          if (document.querySelectorAll) {
+            var permBtns = document.querySelectorAll('[data-testid="permissions-selector-trigger"]');
+            for (var pi = 0; pi < permBtns.length; pi++) {
+              var permBtn = permBtns[pi];
+              if (!isVisibleButton(permBtn)) continue;
+              cachedPermBtn = permBtn;
+              hasControlAnchor = true;
+              if (isPermBtnRunning(permBtn)) {
+                state = 'working';
+                break;
+              }
+            }
           }
         }
       }
-      // 2) 兜底：在当前输入框整栏容器（向上最多 8 层，高度 <= 420px）内匹配取消/停止按钮
-      if (state !== 'working' && hudAnchorBtn && hudAnchorBtn.isConnected) {
+      // 2) 兜底：仅当未发现标准权限按钮锚点时，才在当前输入框整栏容器内匹配取消/停止按钮
+      // 且先比对廉价的 aria-label / title，命中后再测 isVisibleButton 避免对普通按钮触发强制回流
+      if (state !== 'working' && !hasControlAnchor && hudAnchorBtn && hudAnchorBtn.isConnected) {
         var scope = null;
         var box = hudAnchorBtn.parentElement;
         for (var up = 0; up < 8 && box && box.parentElement; up++) {
@@ -1148,19 +1529,21 @@
         if (btns.length > 0) hasControlAnchor = true;
         for (var i = 0; i < btns.length; i++) {
           var b = btns[i];
-          if (!isVisibleButton(b)) continue;
           var aria = (b.getAttribute && b.getAttribute('aria-label')) || '';
           var title = (b.getAttribute && b.getAttribute('title')) || '';
-          var candidates = [aria, title];
-          for (var c = 0; c < candidates.length; c++) {
-            var s = candidates[c].trim();
-            if (!s) continue;
-            if (!EXCLUDE_RE.test(s) && STOP_RE.test(s)) {
-              state = 'working';
-              break;
-            }
+          var matched = false;
+          if (aria) {
+            var sa = aria.trim();
+            if (sa && !EXCLUDE_BTN_RE.test(sa) && STOP_BTN_RE.test(sa)) matched = true;
           }
-          if (state === 'working') break;
+          if (!matched && title) {
+            var st = title.trim();
+            if (st && !EXCLUDE_BTN_RE.test(st) && STOP_BTN_RE.test(st)) matched = true;
+          }
+          if (matched && isVisibleButton(b)) {
+            state = 'working';
+            break;
+          }
         }
       }
       if (state !== 'working' && hasControlAnchor) {
@@ -1180,19 +1563,37 @@
     return !!(m && m.isWorking);
   }
 
-  function recordStreamingMutation(mu) {
-    if (!hudHost || !hudEnabled) return;
-    // 空闲期彻底跳过流式测速，防止用户打字、滚动列表或打开弹窗误算 tok/s 并唤醒 250ms 定时器
-    if (detectDomWorkingState() === 'idle') return;
-    var now = Date.now();
+  function pruneStreamEvents(now, windowMs) {
+    while (streamHead < streamEvents.length && now - streamEvents[streamHead].t > windowMs) {
+      streamHead++;
+    }
+    var activeLen = streamEvents.length - streamHead;
+    if (activeLen === 0) {
+      streamEvents = [];
+      streamHead = 0;
+    } else if (streamHead >= 64 || activeLen > 200) {
+      streamEvents = activeLen > 200 ? streamEvents.slice(-120) : streamEvents.slice(streamHead);
+      streamHead = 0;
+    }
+  }
+
+  function recordStreamingMutation(mu, now, batchChatCache) {
     var deltaChars = 0;
     var deltaTok = 0;
     if (mu.type === 'characterData') {
       var tn = mu.target;
       if (!tn || tn.nodeType !== 3) return;
-      var cur = tn.textContent || '';
+      var cur = tn.nodeValue !== undefined ? (tn.nodeValue || '') : (tn.textContent || '');
       if (textOrigin && textOrigin.get(tn) === cur) return; // 我方翻译写入
-      if (!isInMainChatArea(tn.parentElement)) return;
+      var pEl = tn.parentElement;
+      var inChat;
+      if (batchChatCache && batchChatCache.el === pEl) {
+        inChat = batchChatCache.ok;
+      } else {
+        inChat = isInMainChatArea(pEl);
+        if (batchChatCache) { batchChatCache.el = pEl; batchChatCache.ok = inChat; }
+      }
+      if (!inChat) return;
       var prevLen = streamNodeLens ? (streamNodeLens.get(tn) || 0) : 0;
       if (streamNodeLens) streamNodeLens.set(tn, cur.length);
       var diff = cur.length - prevLen;
@@ -1208,8 +1609,15 @@
         // 跳过复杂大容器，避免在高频流式渲染期拼接整棵子树 textContent
         if (nd.nodeType === 1 && nd.childNodes && nd.childNodes.length > 4) continue;
         var parentEl = nd.nodeType === 1 ? nd : nd.parentElement;
-        if (!isInMainChatArea(parentEl)) continue;
-        var txt = nd.textContent || '';
+        var okChat;
+        if (batchChatCache && batchChatCache.el === parentEl) {
+          okChat = batchChatCache.ok;
+        } else {
+          okChat = isInMainChatArea(parentEl);
+          if (batchChatCache) { batchChatCache.el = parentEl; batchChatCache.ok = okChat; }
+        }
+        if (!okChat) continue;
+        var txt = nd.nodeType === 3 ? (nd.nodeValue !== undefined ? (nd.nodeValue || '') : (nd.textContent || '')) : (nd.textContent || '');
         if (txt.length > 0 && txt.length < 800) {
           if (nd.nodeType === 3) {
             var pLen = streamNodeLens ? (streamNodeLens.get(nd) || 0) : 0;
@@ -1229,14 +1637,13 @@
     if (deltaChars > 0 && deltaChars < 800 && deltaTok > 0) {
       streamEvents.push({ t: now, tok: deltaTok });
       streamLastAt = now;
-      while (streamEvents.length && now - streamEvents[0].t > 2800) streamEvents.shift();
-      if (streamEvents.length > 200) streamEvents = streamEvents.slice(-120);
+      pruneStreamEvents(now, 2800);
       var recentCount = 0;
-      for (var j = streamEvents.length - 1; j >= 0; j--) {
+      for (var j = streamEvents.length - 1; j >= streamHead; j--) {
         if (now - streamEvents[j].t <= 1800) recentCount++;
         else break;
       }
-      if (recentCount >= 2 && (now - streamEvents[0].t) >= 250) {
+      if (recentCount >= 2 && streamHead < streamEvents.length && (now - streamEvents[streamHead].t) >= 250) {
         streamActive = true;
       }
       startStreamTimer();
@@ -1246,8 +1653,11 @@
   function getRouteConvId() {
     try {
       var pathname = String(location.pathname || '');
-      var m = pathname.match(/\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
-      return m ? m[1].toLowerCase() : null;
+      if (pathname === LAST_ROUTE_PATH) return LAST_ROUTE_ID;
+      LAST_ROUTE_PATH = pathname;
+      var m = ROUTE_UUID_RE.exec(pathname);
+      LAST_ROUTE_ID = m ? m[1].toLowerCase() : null;
+      return LAST_ROUTE_ID;
     } catch (e) {
       return null;
     }
@@ -1277,6 +1687,7 @@
 
   function resetStreamState() {
     streamEvents = [];
+    streamHead = 0;
     streamActive = false;
     streamLastTps = null;
     streamEmaTps = null;
@@ -1334,12 +1745,14 @@
       streamEmaTps = null;
       streamLastTps = null;
       streamEvents = [];
+      streamHead = 0;
       streamActive = false;
     } else if (streamWasWorking && !isWorking) {
       streamActive = false;
       streamLastTps = null;
       streamEmaTps = null;
       streamEvents = [];
+      streamHead = 0;
     }
     streamWasWorking = isWorking;
 
@@ -1348,9 +1761,10 @@
     }
 
     if (!streamActive) {
-      if (!isWorking && (!streamEvents.length || (now - streamLastAt) > 2200)) {
+      if (!isWorking && (streamHead >= streamEvents.length || (now - streamLastAt) > 2200)) {
         // 回归空闲：彻底停止 250ms 定时器，空闲时 0 唤醒
         streamEvents = [];
+        streamHead = 0;
         stopStreamTimer();
       }
       return;
@@ -1360,15 +1774,16 @@
       streamLastTps = null;
       streamEmaTps = null;
       streamEvents = [];
+      streamHead = 0;
       renderHud();
       if (!isWorking) stopStreamTimer();
       return;
     }
-    while (streamEvents.length && now - streamEvents[0].t > 2500) streamEvents.shift();
-    if (streamEvents.length >= 2) {
-      var span = Math.max(0.25, (now - streamEvents[0].t) / 1000);
+    pruneStreamEvents(now, 2500);
+    if (streamEvents.length - streamHead >= 2) {
+      var span = Math.max(0.25, (now - streamEvents[streamHead].t) / 1000);
       var sum = 0;
-      for (var i = 0; i < streamEvents.length; i++) sum += streamEvents[i].tok;
+      for (var i = streamHead; i < streamEvents.length; i++) sum += streamEvents[i].tok;
       var rawTps = Math.max(1, sum / span);
       streamEmaTps = streamEmaTps ? (0.6 * streamEmaTps + 0.4 * rawTps) : rawTps;
       streamLastTps = Math.max(1, Math.round(streamEmaTps));
@@ -1402,11 +1817,26 @@
     return null;
   }
 
+  var MODEL_LABEL_RE = /^(Select model|Select a model|Change model|Model Selection|选择模型|切换模型)/i;
+  var MODEL_TEXT_RE = /(Gemini|Claude|GPT|Carbon|Neon|Hydrogen|Flash|Sonnet|Opus|Orchestrator|编排器|Select [Mm]odel|No Model Selected|选择模型|未选择模型)/;
+
   function isVisibleButton(el) {
     if (!el || !el.isConnected) return false;
     try {
-      if (el.id === '__agy_metrics_host') return false;
-      if (el.closest && el.closest('#__agy_metrics_host, aside, nav, [data-sidebar-row-id], [data-sidebar-section-id], .agy-row-actions, [role="dialog"], [role="menu"], [role="listbox"]')) return false;
+      var p = el;
+      while (p && p.nodeType === 1) {
+        if (p.id === '__agy_metrics_host') return false;
+        var tag = p.tagName;
+        if (tag === 'ASIDE' || tag === 'NAV') return false;
+        var cls = p.className;
+        if (typeof cls === 'string' && cls.indexOf('agy-row-actions') !== -1) return false;
+        if (p.getAttribute) {
+          var role = p.getAttribute('role');
+          if (role && NON_CHAT_ROLES[role]) return false;
+          if (p.hasAttribute && (p.hasAttribute('data-sidebar-row-id') || p.hasAttribute('data-sidebar-section-id'))) return false;
+        }
+        p = p.parentElement;
+      }
       if (el.getBoundingClientRect) {
         var r = el.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) return false;
@@ -1458,8 +1888,6 @@
 
   function findModelSelectorAnchor() {
     if (!document.querySelectorAll) return null;
-    var LABEL_RE = /^(Select model|Select a model|Change model|Model Selection|选择模型|切换模型)/i;
-    var TEXT_RE = /(Gemini|Claude|GPT|Carbon|Neon|Hydrogen|Flash|Sonnet|Opus|Orchestrator|编排器|Select [Mm]odel|No Model Selected|选择模型|未选择模型)/;
     var modelBtn = null;
 
     try {
@@ -1472,16 +1900,18 @@
         }
       }
       if (!modelBtn) {
-        var btns = document.querySelectorAll('button, [role="button"]');
+        // 先在带 aria-label 的按钮中筛选（跳过 80%+ 无 aria-label 按钮），命中后再检测可见性避免回流
+        var btns = document.querySelectorAll('button[aria-label], [role="button"][aria-label]');
         for (var i = 0; i < btns.length; i++) {
           var b = btns[i];
-          if (!isVisibleButton(b)) continue;
           var aria = (b.getAttribute && b.getAttribute('aria-label')) || '';
           var origMap = attrOrigins ? attrOrigins.get(b) : null;
           var origAria = (origMap && origMap['aria-label']) ? origMap['aria-label'] : '';
-          if (LABEL_RE.test(aria.trim()) || LABEL_RE.test(origAria.trim())) {
-            modelBtn = b;
-            break;
+          if ((aria && MODEL_LABEL_RE.test(aria.trim())) || (origAria && MODEL_LABEL_RE.test(origAria.trim()))) {
+            if (isVisibleButton(b)) {
+              modelBtn = b;
+              break;
+            }
           }
         }
       }
@@ -1497,9 +1927,8 @@
             var candBtns = box.querySelectorAll('button, [role="button"]');
             for (var k = 0; k < candBtns.length; k++) {
               var cb = candBtns[k];
-              if (!isVisibleButton(cb)) continue;
               var txt = (cb.textContent || '').trim();
-              if (txt && txt.length < 64 && TEXT_RE.test(txt)) {
+              if (txt && txt.length < 64 && MODEL_TEXT_RE.test(txt) && isVisibleButton(cb)) {
                 modelBtn = cb;
                 break;
               }
@@ -1859,25 +2288,32 @@
       return;
     }
 
-    // 稳定锚定保护：若已挂载在合法的水平 flex 工具栏且模型按钮仍在其中，
-    // 不要因打开模型下拉菜单触发 DOM 变动而重排/挪动小组件位置
+    // 稳定锚定保护：若已挂载在已校验的水平 flex 工具栏且模型按钮仍在其中，
+    // 直接零回流返回（不触发 getComputedStyle / getBoundingClientRect）
     if (
       hudHost && hudHost.isConnected &&
       hudAnchorBtn && hudAnchorBtn.isConnected &&
       hudHost.parentElement &&
       hudHost.parentElement.contains(hudAnchorBtn) &&
-      isHorizontalFlexRow(hudHost.parentElement)
+      (hudHost.parentElement === hudVerifiedRow || isHorizontalFlexRow(hudHost.parentElement))
     ) {
-      attachRowResizeObserver(hudHost.parentElement);
+      hudVerifiedRow = hudHost.parentElement;
+      attachRowResizeObserver(hudVerifiedRow);
       if (!skipRender) renderHud();
       return;
     }
 
+    // 若上一次搜索未发现模型选择器且之后没有 DOM 新增或路由变化，直接跳过（避免设置页等非对话页周期性全页扫描）
+    if (!anchorSearchDirty && (!hudHost || !hudHost.isConnected)) {
+      return;
+    }
+    anchorSearchDirty = false;
     var anchor = findModelSelectorAnchor();
     if (!anchor) {
       if (hudHost && hudHost.parentNode) hudHost.parentNode.removeChild(hudHost);
       hudExpanded = false;
       hudAnchorBtn = null;
+      hudVerifiedRow = null;
       return;
     }
 
@@ -1887,6 +2323,7 @@
     var row = anchor.row;
     var afterNode = anchor.afterNode;
     hudAnchorBtn = anchor.modelBtn;
+    hudVerifiedRow = row;
 
     if (hudHost.parentNode !== row || hudHost.previousElementSibling !== afterNode) {
       row.insertBefore(hudHost, afterNode.nextSibling);
@@ -2216,7 +2653,8 @@
         if (!document.hidden) {
           cachedDarkTheme = null;
           domWorkCache.ts = 0;
-          domDirty = true;
+          anchorSearchDirty = true;
+          fullRescanNeeded = true;
           ensureHudMounted();
         }
       };
@@ -2271,6 +2709,10 @@
     hudEls = null;
     cachedDarkTheme = null;
     hudAnchorBtn = null;
+    hudVerifiedRow = null;
+    anchorSearchDirty = true;
+    cachedCancelBtn = null;
+    cachedPermBtn = null;
     hudExpanded = false;
     lastHudRenderKey = '';
     lastPopRenderKey = '';
@@ -2280,6 +2722,10 @@
 
   window.__agy_update_metrics = function(payload) {
     hudPayload = payload || null;
+    var routeChanged = syncRouteChange();
+    if (routeChanged || ((!hudHost || !hudHost.isConnected) && hudPayload && hudPayload.targetConvId)) {
+      anchorSearchDirty = true;
+    }
     var active = pickActiveConversation(hudPayload);
     if (active && active.isWorking) {
       startStreamTimer();
@@ -2292,26 +2738,33 @@
     Object.defineProperty(window, '__agy_hud_enabled', {
       configurable: true,
       get: function() { return hudEnabled; },
-      set: function(v) { hudEnabled = !!v; ensureHudMounted(true); renderHud(); }
+      set: function(v) { hudEnabled = !!v; if (hudEnabled) anchorSearchDirty = true; ensureHudMounted(true); renderHud(); }
     });
   } catch (e) {}
 
-  // ====== MutationObserver（关键修补：新增 attributes + attributeFilter）======
+  // ====== MutationObserver（事件驱动增量翻译 + 批内去重流式测速）======
   var observer = new MutationObserver(function(mutations) {
     if (isRestoring) return;
-    domDirty = true;
+    hasMutationSinceRescan = true;
+    var mLen = mutations.length;
     if (hudEnabled) {
       var sawChildList = false;
       var sawStateHint = false;
-      for (var m = 0; m < mutations.length; m++) {
-        var mt = mutations[m].type;
-        if (mt === 'characterData' || mt === 'childList') {
-          recordStreamingMutation(mutations[m]);
+      // 批前一次性判定工作态：空闲期整批跳过流式测速，避免高频无效 DOM 查询
+      var allowStream = !!(hudHost && detectDomWorkingState() !== 'idle');
+      var streamNow = allowStream ? Date.now() : 0;
+      var batchChatCache = allowStream ? { el: null, ok: false } : null;
+      for (var m = 0; m < mLen; m++) {
+        var mu0 = mutations[m];
+        var mt = mu0.type;
+        if (allowStream && (mt === 'characterData' || mt === 'childList')) {
+          recordStreamingMutation(mu0, streamNow, batchChatCache);
         }
         if (mt === 'childList') { sawChildList = true; sawStateHint = true; }
         else if (mt === 'attributes') { sawStateHint = true; }
       }
       if (sawChildList && (!hudHost || !hudHost.isConnected)) {
+        anchorSearchDirty = true;
         scheduleHudRemount();
       } else if (sawStateHint && !hudStreamTimer) {
         scheduleWorkingCheck();
@@ -2319,16 +2772,20 @@
     }
     if (window.__agy_zh_enabled === false) return;
     var prevTouchedT = touchedText, prevTouchedA = touchedAttr, prevPending = pending.length - pendingHead;
-    for (var i = 0; i < mutations.length; i++) {
+    lastFailedSplitParent = null;
+    for (var i = 0; i < mLen; i++) {
       var mu = mutations[i];
-      if (mu.type === 'attributes') {
-        processElementAttrs(mu.target);
-      } else if (mu.type === 'characterData') {
-        processTextNode(mu.target);
-      } else if (mu.type === 'childList') {
-        for (var j = 0; j < mu.addedNodes.length; j++) enqueue(mu.addedNodes[j]);
+      var t = mu.type;
+      if (t === 'characterData') {
+        processTextNode(mu.target, false);
+      } else if (t === 'attributes') {
+        processElementAttrs(mu.target, false);
+      } else if (t === 'childList') {
+        var added = mu.addedNodes;
+        for (var j = 0, aLen = added.length; j < aLen; j++) enqueue(added[j]);
       }
     }
+    lastFailedSplitParent = null;
     if (touchedText !== prevTouchedT || touchedAttr !== prevTouchedA || (pending.length - pendingHead) !== prevPending) {
       syncStats();
     }
@@ -2346,13 +2803,23 @@
     return true;
   }
 
-  // ====== 还原英文（中英切换用）======
+  // ====== 还原英文（中英切换用，仅还原当前仍为我方译文的节点/属性，绝不覆写框架新内容）======
   function restoreEnglish() {
     var n = 0;
     if (textOrigins) {
       textOrigins.forEach(function (orig, node) {
         try {
-          if (node && node.isConnected && node.textContent !== orig) { node.textContent = orig; n++; }
+          if (!node || !node.isConnected) return;
+          var curVal = node.nodeValue !== undefined ? (node.nodeValue || '') : (node.textContent || '');
+          if (textOrigin) {
+            var written = textOrigin.get(node);
+            if (written !== undefined && curVal !== written) return;
+          }
+          if (curVal !== orig) {
+            if (node.nodeValue !== undefined) node.nodeValue = orig;
+            else node.textContent = orig;
+            n++;
+          }
         } catch (e) {}
       });
       textOrigins.clear();
@@ -2361,7 +2828,16 @@
       attrOrigins.forEach(function (map, el) {
         try {
           if (!el || !el.isConnected) return;
-          for (var k in map) { el.setAttribute(k, map[k]); n++; }
+          var writtenMap = attrOrigin ? attrOrigin.get(el) : null;
+          for (var k in map) {
+            var curAttr = el.getAttribute ? el.getAttribute(k) : null;
+            if (curAttr === null) continue;
+            if (writtenMap && (k in writtenMap) && curAttr.trim() !== writtenMap[k]) continue;
+            if (curAttr !== map[k]) {
+              el.setAttribute(k, map[k]);
+              n++;
+            }
+          }
         } catch (e) {}
       });
       attrOrigins.clear();
@@ -2383,8 +2859,10 @@
           textSeen = HAS_WEAKSET ? new WeakSet() : null;
           textOrigin = HAS_WEAKMAP ? new WeakMap() : null;
           attrOrigin = HAS_WEAKMAP ? new WeakMap() : null;
-          rescanWalker = null;
-          domDirty = true;
+          rescanCursor = null;
+          fullRescanNeeded = false;
+          hasMutationSinceRescan = false;
+          lastFullRescanAt = Date.now();
           observe();
           if (document.body) walkAndTranslate(document.body);
         } else {
@@ -2399,7 +2877,7 @@
           textSeen = HAS_WEAKSET ? new WeakSet() : null;
           textOrigin = HAS_WEAKMAP ? new WeakMap() : null;
           attrOrigin = HAS_WEAKMAP ? new WeakMap() : null;
-          rescanWalker = null;
+          rescanCursor = null;
         }
         syncStats();
         renderHud();
@@ -2410,14 +2888,23 @@
   } catch (e) { /* 环境不支持时退化为始终启用 */ }
 
   // 供热升级与外部调用：断开监听、清理全局钩子并还原英文
+  var uninstalled = false;
+  var bootTimer = null;
   window.__agy_zh_uninstall = function () {
+    uninstalled = true;
+    try { if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } } catch (e) {}
+    try { document.removeEventListener('DOMContentLoaded', boot); } catch (e) {}
     try { observer.disconnect(); } catch (e) {}
     try { if (rescanTimer) { clearInterval(rescanTimer); rescanTimer = null; } } catch (e) {}
     try { if (rescanContTimer) { clearTimeout(rescanContTimer); rescanContTimer = null; } } catch (e) {}
     pending = [];
     pendingHead = 0;
     if (pendingMap) pendingMap.clear();
-    rescanWalker = null;
+    rescanCursor = null;
+    if (translateCache) translateCache.clear();
+    dictKeysForLazy = null;
+    LAST_ROUTE_PATH = '';
+    LAST_ROUTE_ID = null;
     destroyHud();
     var count = restoreEnglish();
     try { delete window.__agy_update_metrics; } catch (e) { window.__agy_update_metrics = undefined; }
@@ -2446,12 +2933,14 @@
     }
   }
 
-  // 定时重扫：纯 domDirty / 续扫游标驱动，页面无 DOM 变动时彻底零布局读取、零 TreeWalker 开销
+  // 定时低开销守护：仅在路由切换 / 可见性恢复 / 极低频安全兜底(60s)时触发全页巡检；
+  // 普通局部 DOM 变动已由 MutationObserver 实时增量处理，彻底告别周期性全页扫描与回流！
   function rescan() {
     if (document.hidden) return;
     var routeChanged = syncRouteChange();
+    if (routeChanged) anchorSearchDirty = true;
     var hudMissing = hudEnabled && (!hudHost || !hudHost.isConnected);
-    if (hudMissing || routeChanged || domDirty) {
+    if ((hudMissing && anchorSearchDirty) || routeChanged) {
       ensureHudMounted();
     }
     var now = Date.now();
@@ -2462,31 +2951,47 @@
     }
     if (window.__agy_zh_enabled === false) return;
     if (!document.body) return;
-    if (!rescanWalker && !domDirty) return;
-    domDirty = false;
-    var deadline = now + CFG.budgetMs;
-    if (!rescanWalker || !rescanWalker.currentNode || !rescanWalker.currentNode.isConnected) {
-      rescanWalker = createPrunedWalker(document.body);
+    if (routeChanged) fullRescanNeeded = true;
+    // 长周期安全兜底：仅当超过 60 秒且期间发生过 DOM 变动、且队列空闲时做一次低开销巡检
+    if (!fullRescanNeeded && !rescanCursor) {
+      if (!hasMutationSinceRescan || (now - lastFullRescanAt) < 60000 || pendingHead < pending.length) {
+        return;
+      }
+      fullRescanNeeded = true;
     }
-    var n, retried = 0, scanned = 0, hitBudget = false;
-    while ((n = rescanWalker.nextNode())) {
+    var root = document.body;
+    var deadline = now + CFG.budgetMs;
+    var beforeT = touchedText, beforeA = touchedAttr;
+    if (!rescanCursor || !rescanCursor.isConnected) {
+      fullRescanNeeded = false;
+      hasMutationSinceRescan = false;
+      lastFullRescanAt = now;
+      translateSubtreeAttrs(root);
+      rescanCursor = root.firstChild;
+    }
+    lastFailedSplitParent = null;
+    var cur = rescanCursor;
+    var scanned = 0, hitBudget = false;
+    while (cur) {
       if (++scanned > CFG.maxScanNodes) { hitBudget = true; break; }
       if ((scanned & 255) === 0 && Date.now() > deadline) {
         hitBudget = true;
         break;
       }
-      if (n.nodeType === 1) {
-        var beforeAttr = touchedAttr;
-        processElementAttrs(n);
-        if (touchedAttr > beforeAttr) retried++;
+      if (cur.isConnected === false) { cur = null; break; }
+      var nt = cur.nodeType;
+      if (nt === 3) {
+        processTextNode(cur, true);
+        cur = nextDomNode(cur, root, true);
+      } else if (nt === 1) {
+        cur = nextDomNode(cur, root, isSkippableSubtreeForText(cur));
       } else {
-        var beforeText = touchedText;
-        processTextNode(n);
-        if (touchedText > beforeText) retried++;
+        cur = nextDomNode(cur, root, true);
       }
     }
-    if (hitBudget) {
-      domDirty = true;  // 保留 rescanWalker 游标，短间隔续扫完本次兜底遍历
+    lastFailedSplitParent = null;
+    if (hitBudget && cur) {
+      rescanCursor = cur;  // 保留游标，短间隔续扫完本次兜底遍历
       if (!rescanContTimer && typeof setTimeout === 'function') {
         rescanContTimer = setTimeout(function() {
           rescanContTimer = null;
@@ -2494,13 +2999,16 @@
         }, 48);
       }
     } else {
-      rescanWalker = null;
+      rescanCursor = null;
     }
-    if (retried) syncStats();
+    if (touchedText !== beforeT || touchedAttr !== beforeA) syncStats();
   }
 
   function boot() {
-    if (!document.body) { setTimeout(boot, 50); return; }
+    if (uninstalled) return;
+    if (!document.body) { bootTimer = setTimeout(boot, 50); return; }
+    bootTimer = null;
+    syncRouteChange();
     observe();
     var startZh = window.__agy_zh_flag !== false;
     if (startZh) {
@@ -2509,9 +3017,9 @@
     cjkFixed = 0;
     if (INIT_HUD) initHud();
     syncStats();
-    // 启动兜底重扫（每 4 秒检查一次，无 DOM 变动时直接跳过，零布局与遍历开销）
+    // 启动低开销守护巡检（仅处理路由同步、脱离节点清理与 60s 安全兜底，日常近乎零开销）
     if (rescanTimer && typeof clearInterval === 'function') clearInterval(rescanTimer);
-    if (typeof setInterval === 'function') rescanTimer = setInterval(rescan, 4000);
+    if (typeof setInterval === 'function') rescanTimer = setInterval(rescan, 5000);
     console.log('[汉化] observer_plus v' + ENGINE_VERSION + ' 已激活｜词条 ' + dictCount +
                 '｜汉化 ' + startZh + '｜监测 ' + INIT_HUD);
   }

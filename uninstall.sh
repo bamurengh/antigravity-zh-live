@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Antigravity 汉化 v0.4.0 — 一键完整卸载脚本
+# Antigravity 汉化 v0.4.2 — 一键完整卸载脚本
 # ==========================================
 # 用法:
 #   bash uninstall.sh               # 完整卸载（默认）
@@ -62,28 +62,59 @@ else
 fi
 
 # 3) 尝试卸载当前已打开页面中的注入引擎（失败不阻断）
-PY_BIN="$(command -v python3 || echo /usr/bin/python3)"
-if [ -x "$PY_BIN" ] && [ -f "$DST/doctor.py" ]; then
+PY_BIN=""
+for cand in "/usr/bin/python3" "$(command -v python3 2>/dev/null || true)" "/opt/homebrew/bin/python3" "/usr/local/bin/python3"; do
+  [ -n "$cand" ] && [ -x "$cand" ] || continue
+  if "$cand" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)' 2>/dev/null; then
+    PY_BIN="$cand"
+    break
+  fi
+done
+if [ -n "$PY_BIN" ] && [ -f "$DST/doctor.py" ]; then
   "$PY_BIN" - "$DST" <<'PY' 2>/dev/null || true
 import http.client, json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from doctor import MiniWS, DEVTOOLS_PORT_FILE, is_antigravity_page
+
 if DEVTOOLS_PORT_FILE.exists():
     port = int(DEVTOOLS_PORT_FILE.read_text().strip().split("\n")[0])
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-    conn.request("GET", "/json/list")
-    pages = [t for t in json.loads(conn.getresponse().read()) if is_antigravity_page(t)]
-    conn.close()
+    try:
+        conn.request("GET", "/json/version")
+        ver = json.loads(conn.getresponse().read())
+        browser = str(ver.get("Browser") or "")
+        if not any(k in browser for k in ("Chrome", "Electron", "Antigravity")):
+            raise SystemExit(0)
+        conn.request("GET", "/json/list")
+        pages = [t for t in json.loads(conn.getresponse().read()) if is_antigravity_page(t)]
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
     cleaned = 0
     for p in pages:
+        ws = None
         try:
             ws = MiniWS("127.0.0.1", port, f"/devtools/page/{p['id']}", timeout=3)
-            ws.evaluate("if (typeof window.__agy_zh_uninstall === 'function') window.__agy_zh_uninstall(); delete window.__agy_zh_injected;")
-            ws.close()
+            ws.evaluate(
+                "(() => {"
+                "try { if (typeof window.__agy_zh_uninstall === 'function') window.__agy_zh_uninstall(); } catch (e) {}"
+                "try { delete window.__agy_zh_injected; } catch (e) { window.__agy_zh_injected = false; }"
+                "try { delete window.__agy_zh_flag; } catch (e) {}"
+                "return 'ok';"
+                "})()"
+            )
             cleaned += 1
         except Exception:
             pass
+        finally:
+            if ws is not None:
+                try:
+                    ws.close()
+                except Exception:
+                    pass
     if cleaned:
         print(f" ✓ 已原地卸载 {cleaned} 个运行中页面的注入引擎")
 PY

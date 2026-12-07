@@ -12,10 +12,20 @@ set -u
 APP="Antigravity"
 PORT_FILE="$HOME/Library/Application Support/Antigravity/DevToolsActivePort"
 
+pause_if_tty() {
+  if [ -t 0 ]; then
+    read -n 1 -s -r -p "按任意键关闭此窗口…"
+    echo
+  fi
+}
+
 if pgrep -x "$APP" >/dev/null 2>&1; then
   if [ -s "$PORT_FILE" ] && pgrep -f "Antigravity\.app/Contents/MacOS/Antigravity .*--remote-debugging-port" >/dev/null 2>&1; then
-    echo "✓ Antigravity 已在汉化模式下运行，无需重启。"
-    exit 0
+    PORT_NUM="$(head -n 1 "$PORT_FILE" 2>/dev/null | tr -d '[:space:]')"
+    if [ -n "$PORT_NUM" ] && [ "$PORT_NUM" -gt 0 ] 2>/dev/null; then
+      echo "✓ Antigravity 已在汉化模式下运行（端口 ${PORT_NUM}），无需重启。"
+      exit 0
+    fi
   fi
   echo "▶ Antigravity 正以普通模式运行，正在退出以便重新启动…"
   osascript -e "tell application \"$APP\" to quit" >/dev/null 2>&1
@@ -25,6 +35,7 @@ if pgrep -x "$APP" >/dev/null 2>&1; then
   done
   if pgrep -x "$APP" >/dev/null 2>&1; then
     echo "❌ Antigravity 未能退出，请手动退出（Cmd+Q）后再双击本文件。"
+    pause_if_tty
     exit 1
   fi
 fi
@@ -35,7 +46,11 @@ if [ -f "$PORT_FILE" ]; then
 fi
 
 echo "▶ 以汉化模式启动 Antigravity…"
-open -a "$APP" --args --remote-debugging-port=0
+if ! open -a "$APP" --args --remote-debugging-port=0; then
+  echo "❌ 启动 Antigravity 失败，请确认已安装 Antigravity.app。"
+  pause_if_tty
+  exit 1
+fi
 
 for _ in $(seq 1 40); do
   [ -s "$PORT_FILE" ] && break
@@ -45,4 +60,5 @@ if [ -s "$PORT_FILE" ]; then
   echo "✅ 调试端口已开启，后台注入器会在几秒内自动完成汉化。"
 else
   echo "⚠️ 未检测到 DevToolsActivePort，请稍后再试或查看 ~/.antigravity-zh/translate.log"
+  pause_if_tty
 fi
