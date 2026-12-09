@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Antigravity 汉化 v0.5.0 — 一键完整卸载脚本（支持 --keep-dict）
+# Antigravity 汉化 v0.5.1 — 一键完整卸载脚本（支持 --keep-dict）
 set -euo pipefail; umask 077
 SRC="$(cd "$(dirname "$0")" && pwd)"; DST="$HOME/.antigravity-zh"; LABEL="local.antigravity-zh"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"; UID_NUM="$(id -u)"; PROC_PAT="[Pp]ython[0-9.]* ${DST}/run_observer_plus\.py"; KEEP=0

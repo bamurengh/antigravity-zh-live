@@ -1,8 +1,8 @@
 {
   "_meta": {
-    "version": "v34",
+    "version": "v35",
     "target": "Antigravity 2.39.0",
-    "last_updated": "2026-12-09"
+    "last_updated": "2026-12-10"
   },
   "New Conversation": "新建对话",
   "Projects": "项目",
@@ -564,6 +564,7 @@
   "Configure allowed and denied URLs the browser can navigate.": "配置允许与禁止浏览器访问的 URL。",
   "Every command requires approval.": "每条命令都需要审批。",
   "Ask before sensitive operations.": "在敏感操作前询问。",
+  "Run commands in sandbox; ask before sensitive operations.": "在沙箱中运行命令；敏感操作前询问。",
   "Turbo": "无限制",
   "Run all commands without restrictions.": "不受限制地运行所有命令。",
   "Model Quota": "模型配额",

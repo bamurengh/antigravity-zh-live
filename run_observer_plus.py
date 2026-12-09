@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent.resolve()))
 from doctor import DEVTOOLS_PORT_FILE, DICT_FILE, MiniWS, cdp_http_json, is_antigravity_page, read_port_safe, verify_cdp_version  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.5.1"
 BRAIN_DIR = Path.home() / ".gemini/antigravity/brain"
 MODEL_CONTEXT_LIMITS = [["claude", 200000], ["opus", 200000], ["sonnet", 200000], ["haiku", 200000], ["flash", 256000], ["gpt", 272000], ["neon", 512000]]
 DEFAULT_CONTEXT_LIMIT, CONTEXT_CAP_PRESETS = 1000000, [0, 1000000, 512000, 272000, 256000, 200000]

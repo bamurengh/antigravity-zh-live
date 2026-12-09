@@ -1,8 +1,8 @@
-# Antigravity 汉化工具（v0.5.0 · 词典 v34 · 适配 Antigravity 2.39.0）
+# Antigravity 实时汉化工具 v0.5.1（适配 Antigravity 2.39.0）
 
 轻量、安全、非侵入式的 Antigravity 界面实时汉化方案。不修改 Antigravity 任何安装文件，纯本地运行，仅通过本机 `127.0.0.1` CDP 调试接口注入 DOM 翻译脚本。
 
-同时内置**上下文窗口与 Token 速度小组件**：在对话输入框底部原生嵌入轻量指示器，实时显示上下文占用百分比与 Token 生成速度（`tok/s`），点击可展开详情卡片查看新增输入、缓存命中率与近期模型调用明细，支持切换窗口容量基准与「完整 / 仅速度」底栏样式（兼容 Antigravity 2.38+ 原生上下文指示器）。
+同时内置**上下文窗口与 Token 速度小组件**：在对话输入框底部原生嵌入轻量指示器，实时显示上下文占用与 Token 生成速度（`tok/s`），点击可展开详情卡片查看缓存命中率、新增输入与调用轨迹明细，支持切换窗口容量基准与「完整 / TPS」底栏样式（兼容 Antigravity 2.38+ 原生上下文指示器）。
 
 ---
 
@@ -42,13 +42,13 @@ bash deploy_to_launchagent.sh
 
 - **非侵入式实时汉化**
   - 不修改 `/Applications/Antigravity.app` 任何文件，升级客户端无需重新打补丁。
-  - 内置 **3360+ 条**适配 Antigravity 2.39.0 的精选词典，支持空白归一化、大小写兜底、分桶短语切分、首字符索引动态正则及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
-  - 严格防误翻：`TreeWalker` 子树剪枝 + 祖先链保护，彻底跳过代码块、输入框、SVG、路径与 URL，短词启用防拆句保护，严格模式下杜绝中英混杂。
+  - 内置 **3360+ 条**适配 Antigravity 2.39.0 的精选词典，支持空白归一化、大小写兜底、高频前缀与计数后缀直配、首字符索引动态正则、短语逐词翻译及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
+  - 严格防误翻：纯 JS DOM 游标子树剪枝 + 祖先链保护，彻底跳过代码块、输入框、SVG、路径与 URL，对短词与纯小写斜杠命令启用防拆句保护，严格杜绝中英混杂。
 - **轻量化与低系统占用**
-  - **前端极速低开销**：采用 `Object.setPrototypeOf(DICT, null)` `O(1)` 零循环抗原型污染建表、惰性 `dictLower`、高频前缀与计数后缀直配表（省去数十个正则编译）、极简首字符分桶无 ReDoS 动态正则及轻量 `Map` 缓存；单一可中断游标队列 + 原生 `querySelectorAll` 精准属性提取，路由与可见性事件驱动彻底消除定时轮询与强制回流，流式测速采用零数组分配双变量滑动累加器。
+  - **前端极速低开销**：采用 `Object.setPrototypeOf(DICT, null)` `O(1)` 零循环抗原型污染建表、惰性 `dictLower`、高频前缀与计数后缀直配表、首字符分桶无 ReDoS 动态正则及有界 `Map` 缓存；单一可中断游标队列（单帧 `12ms` 预算）+ 原生 `querySelectorAll` 精准属性提取，路由与可见性事件驱动彻底消除定时轮询，流式测速采用零数组分配双变量滑动累加器。
   - **后台零轮询低功耗**：基于 macOS `kqueue` 内核事件驱动监听 `transcript.jsonl` 写入与 CDP WebSocket（`Page.enable` 实时感知页面刷新与 SPA 路由切换）；`transcript.jsonl` 采用防符号链接 `os.pread` 零缓冲精确读取、整块解码与真 `O(1)` 零拷贝增量状态机，单份载荷无冗余序列化推送，配合 `LaunchAgent` 能效核调度，空闲期几乎零唤醒零负担。
 - **内嵌上下文与 Token 速度小组件**
-  - 采用 Shadow DOM 样式隔离，原生融入底部工具栏并自动适配亮 / 暗主题；支持「完整 / 仅速度」底栏样式切换（兼容 2.38+ 原生上下文指示器）、4 档窄屏自适应收缩与 `[data-testid="model-selector-trigger"]` 稳定锚定。
+  - 采用 Shadow DOM 样式隔离，原生融入底部工具栏并自动适配亮 / 暗主题；支持「完整 / TPS」底栏样式切换（兼容 2.38+ 原生上下文指示器）、窄屏真实可用空间自适应（优先保留 TPS，无法完整显示时自动隐藏杜绝截断）与 `[data-testid="model-selector-trigger"]` 稳定锚定。
   - 基于三态 DOM 检测实时展示上下文占用（蓝 / 黄 / 红三档）与模型生成速率，点击可查看缓存命中率、单步明细、一键填入 `/compact` 快捷按钮，并在弹窗右上角原地免刷新切换 **`中 / EN`**（热升级自动保留当前切换状态）。
 - **免重启热升级与运维工具**
   - 修改 `dict.json` 或 `observer_plus.js` 后，执行部署脚本即可自动备份并在运行中的窗口热替换，**无需重启 Antigravity**；运行日志自动按大小轮转。
@@ -89,12 +89,12 @@ bash agyzh.sh toggle   # 中英状态切换
 
 在默认模式或 `--metrics-only` 模式下（包括原地切换至 `EN` 时），对话输入框底部模型选择器右侧会自动嵌入一个原生风格的轻量指示器：
 
-- **上下文窗口占用**：实时显示当前对话已用 Token、容量上限与占用百分比，并按负载自动变色（`<65%` 蓝、`65%~85%` 黄、`>=85%` 红）；窗口或侧边栏缩小时自动 4 档紧凑收缩，切换至非对话页面时自动隐藏。
+- **上下文窗口占用**：实时显示当前对话已用 Token、容量上限与占用百分比，并按负载自动变色（`<65%` 蓝、`65%~85%` 黄、`>=85%` 红）；窗口或分屏缩窄时按真实可用宽度沿 `完整 → 精简 → 完整 TPS → 精简 TPS → 隐藏` 阶梯自适应，优先保留 TPS，若连最精简 TPS 也无法完整显示则自动隐藏并收起弹窗（拉宽后自动恢复）；切换至非对话页面时自动隐藏。
 - **Token 生成速度**：
-  - **工作时**：发送消息后约 `120ms` 即刻亮起蓝点，流式输出期按需启动 `250ms` 实时估算（`工作中 XX tok/s`），空闲期输入或打开菜单绝不误唤醒。
+  - **工作时**：发送消息后约 `100ms` 即刻亮起蓝点，流式输出期按需启动 `250ms` 实时估算（`工作中 XX tok/s`），空闲期输入或打开菜单绝不误唤醒。
   - **空闲时**：对话结束约 `250ms` 内自动停止定时器（空闲 0 唤醒），并定格显示上一轮模型均速（`上次平均 XX tok/s`）。
 - **交互功能**：
-  - **点击指示器**：在上方弹出详情卡片，查看新增输入、缓存命中率、上次模型均速（悬停提示含工具全程均速）/ 最近单步 / 全会话总平均、近期模型调用明细（`R轮·步` 与 `工具 / 回复` 类型）；上下文占用 `≥ 50%` 时会提示一键填入 `/compact` 压缩历史；支持切换窗口容量基准（`自动 / 1M / 512K / 272K / 256K / 200K`）、底栏样式（`完整 / 仅速度`，便于与 Antigravity 2.38+ 原生上下文指示器互补共存）与右上角 **`中 / EN`** 原地免刷新中英切换。
+  - **点击指示器**：在上方弹出详情卡片，查看新增输入、缓存命中率、上次模型均速（悬停提示含工具全程均速）/ 最近单步 / 会话均速、调用轨迹明细（默认展示最近 3 次，可一键展开查看单会话最多 500 步）；上下文占用 `≥ 50%` 时会提示一键填入 `/compact` 压缩历史；支持切换窗口容量基准（`自动 / 1M / 512K / 272K / 256K / 200K`）、底栏样式（`完整 / TPS`，便于与 Antigravity 2.38+ 原生上下文指示器互补共存）与右上角 **`中 / EN`** 原地免刷新中英切换。
   - **解耦模式**：支持 `--no-metrics`（纯汉化、不挂载小组件且不读日志）或 `--metrics-only`（英文原版 + 仅开监测小组件），二者互斥。
 
 ---
@@ -201,11 +201,11 @@ antigravity-zh-live/
 ├── agyzh.sh                        # 命令行开关：toggle / on / off / status（支持 --wait 供 .command 复用）
 ├── deploy_to_launchagent.sh        # 一键安装、自动备份（保留最近 3 份）与 LaunchAgent 热更新脚本
 ├── uninstall.sh                    # 一键完整卸载脚本（支持 --keep-dict 保留词典备份）
-├── run_observer_plus.py            # 后台注入守护进程（持久 WS、多级退避、签名短路、增量解析与日志轮转）
+├── run_observer_plus.py            # 后台注入守护进程（kqueue 事件驱动、持久 WS、签名短路、O(1) 增量解析与日志轮转）
 ├── observer_plus.js                # DOM 翻译引擎与 Shadow DOM 上下文/Token 小组件
-├── dict.json                       # 汉化词典（词典 v34，适配 Antigravity 2.39.0，3360+ 条）
+├── dict.json                       # 汉化词典（适配 Antigravity 2.39.0，3360+ 条）
 ├── doctor.py                       # 只读健康诊断工具（同时提供 MiniWS 与页面过滤供注入器复用）
-├── check_project.py                # 词典质量、版本一致性、语法、增量解析与参数防呆自检工具
+├── check_project.py                # 词典质量、版本一致性、安全边界、增量解析与 JS 注入包回归自检工具
 ├── .gitignore                      # Git 忽略规则（排除系统临时文件、运行状态与日志）
 ├── LICENSE                         # MIT 开源协议
 └── README.md                       # 项目说明文档
@@ -227,6 +227,14 @@ antigravity-zh-live/
 ---
 
 ## 更新日志
+
+> 本更新日志仅保留 **v0.4.0 及以后** 的引擎与程序变更记录（不含词典增量更新）；更早的历史版本可在 [Releases](https://github.com/bamurengh/antigravity-zh-live/releases) 中查看。
+
+### v0.5.1（2026-12-10）
+
+- **小组件窄屏防截断与 TPS 优先自适应（`observer_plus.js`）**：
+  - 彻底修复分屏或窄窗口下底部工具栏空间不足时小组件被挤压截断（如仅剩半个圆环）的问题：改为基于单元素底栏 `ResizeObserver` 与真实几何宽度探测，按 `完整 → 精简 → 完整 TPS → 精简 TPS → 隐藏` 阶梯自适应，空间不足时优先保留 TPS，若连最精简 TPS 也无法完整显示则自动隐藏并收起弹窗（拉宽后自动恢复）。
+  - 宿主容器启用 `flex: 0 999 auto` 优先让渡空间，不挤压原生模型选择器；`check_project.py` 补齐窄屏降级、自动隐藏与恢复自动化回归用例。
 
 ### v0.5.0（2026-12-09）
 
@@ -271,45 +279,6 @@ antigravity-zh-live/
 - **前端隐蔽缺陷修复与模型选择器加固**：修复 `restoreEnglish()` 未调用 `observer.takeRecords()` 导致的 `MutationObserver` 微任务竞态；修复 9 条动态正则边界字符类误写（`[\s$]` → `(?:\s|$)`）；同步更新 `textOrigins` 最新英文原文；移除过时的启动期全页 `repairCjkSpacing()` 遍历；优先通过 `[data-testid="model-selector-trigger"]` 精准锚定小组件并保护其内部多节点不走跨节点拆句改写；修复 `fillCompactCommand` 在 `INPUT` 上的 setter 异常；`__agy_zh_uninstall` 彻底清理全局钩子。
 - **守护进程与传输层降耗加固（`run_observer_plus.py` / `doctor.py`）**：指标推送改用轻量元数据签名短路（无变化零 `json.dumps`/SHA256）；后台轮询与 `/json/list` 刷新按活跃/空闲/窗口隐藏动态退避（最高 `8s` / `30s`），端口失效自动回收连接池；`MAX_CACHE_CONVS` 收敛至 `16` 并限制 `_STEP_END_TS` 上限；单点复用 `doctor.is_antigravity_page` 消除重复代码，修复同字节数覆写文件漏重读，补齐 `minimal`/`max` 档位与 `opus`/`sonnet`/`haiku` 窗口上限；修复 `MiniWS` 握手异常 socket 泄漏、`bytearray` 缓冲读、`TCP_NODELAY`、整体 `deadline` 超时保护与零拷贝 `sendall`；修复 `doctor.py` 覆盖率统计漏算纯中文已汉化文案/属性的问题。
 - **Shell 脚本防呆与能效核调度**：`deploy_to_launchagent.sh` 为 LaunchAgent plist 启用 `ProcessType=Background`、`LowPriorityIO`、`Nice=10`、`ThrottleInterval=5`，增加互斥参数校验、按需创建备份目录与残留进程兜底清理；`uninstall.sh` 拦截未知参数防止拼错 `--keep-dict` 误删词典；启停脚本改用短间隔轮询替代固定死等。
-
-### v0.3.10（2026-12-04）
-
-- **优化小组件「仅速度」空闲文案**：统一「仅速度」模式下任务完成后的底栏显示为 `上次平均 XX tok/s`（窄屏自动回落为 `XX t/s`），与「完整」模式保持一致。
-
-### v0.3.9（2026-12-04）
-
-- **引擎性能优化与逻辑修复**：为 `PATTERNS` 正则建立首字符索引桶并前置长文本/代码拦截，大幅降低未命中文本的正则扫描开销；将原生上下文指示器检测移至详情弹窗展开分支，消除流式输出期间每 `250ms` 的强制布局回流；移除启动期无剪枝全页 `captureExisting()` 遍历以降低内存占用；修复 `translatePhrase()` 空白折叠失效与末尾标点丢失，并收紧宽泛动态正则防止误翻英文长句。
-- **词典瘦身与工程自检加固**：清理 85 条被 `dictLower` 自动覆盖的冗余大小写键；`check_project.py` 补全 `deploy_to_launchagent.sh` / `uninstall.sh` 版本号同步校验、`Extra` 思考档位保护与冗余键检测；`doctor.py` 对齐代码块/可编辑区排除口径与页面过滤逻辑；加固 `agyzh.sh` 停止进程兜底与脚本临时文件 `trap` 清理。
-
-### v0.3.8（2026-12-04）
-
-- **修复小组件「仅速度」切换按钮无响应**：修复弹窗点击事件中 `.cap-btn` 选择器抢先拦截 `.style-btn` 的问题，现可正常在「完整 / 仅速度」间一键切换并持久化保存。
-- **词典准确性审查与术语统一**：全量审查并统一 `Turbo`（无限制）、`Side Question`（侧边提问）与 `Comment`（批注）译文，补充 `Google Cloud` / `Google Chat` / `Cloud Run` 防拆词保护，并完善云端智能体数据、网络密钥、API 密钥、插件面板及云端权限动态文案的汉化。
-
-### v0.3.7（2026-12-04）
-
-- **适配 Antigravity 2.38.0**：已调整词典内容适配 Antigravity 2.38.0，并补充原生上下文与配额指示器、储备重置（Banked Resets）、复合耗时及动态状态文案的正则匹配与语境精确翻译。
-- **兼容新版原生上下文与配额指示器**：小组件弹窗新增「底栏样式（`完整` / `仅速度`）」切换并自动检测新版原生指示器状态；开启原生指示器时可一键切为「仅速度」，底栏只保留实时/历史 `tok/s` 测速，避免出现两个重复上下文圆环，点击仍可查看完整遥测明细与原地 `中 / EN` 切换。
-
-### v0.3.6（2026-12-03）
-
-- **轻量化与性能优化**：`processElementAttrs` 改为先检测可翻译属性再按需执行 `closest()` 祖先回溯，消除全页约 90% 无效 DOM 回溯并缓存未命中属性；增量队列改用 `O(1)` 游标出队替代 `shift()`；将后台空闲轮询与页面列表刷新周期回调至更省电的 `4.0s` / `6.0s`，并补充导航轮次动态正则。
-
-### v0.3.5（2026-12-03）
-
-- **修复切页/弹窗须刷新才汉化的问题**：重构 `observer_plus.js` 增量遍历队列为可中断续扫游标模式（`requestAnimationFrame` 优先调度，超 12ms 帧预算后在下一帧从断点续扫，彻底消除大面板子树被中途截断丢弃）；优化跨文本节点拼接还原逻辑。
-
-### v0.3.4（2026-12-03）
-
-- **全面适配 Antigravity 2.37.0**：词典有效词条由 1935 条扩充至 **3038 条**，完整覆盖新版分层权限预设与细粒度规则（文件/网络/沙箱/插件/组织策略）、环境变量与网络密钥、GitHub 细粒度权限策略、收件箱（Feeds / Inbox / Working Section / Auto-Resolve）、会话分组与 Fork/Worktree、群聊（Group Chat / Thread / FYI）、多智能体蜂群与 Chief of Staff、语音听写语言、旁问（`/btw`、`/help`）、Orchestrator 与 AI Credits、Best-of-N 与问卷、工具执行步骤、媒体/PDF/表格预览、Git 审查、SSH/Remote Control、自动化与开发者工具等。
-
-### v0.3.3（2026-11-28）
-
-- **注入体积与安全性修复**：修复 `%%DICT%%` 全局替换误将词典重复注入头部注释的问题（单次尾部精准替换），注入体积减少约 2/3，并彻底杜绝词典含 `*/` 导致 JS 语法中断的风险。
-- **防误翻与性能升级**：为 `TreeWalker` 增加 `FILTER_REJECT` 子树剪枝与祖先链保护，彻底防止代码块语法高亮子节点被误翻；重构 `rescan()` 复用节点处理逻辑并引入游标续扫，消除长对话超预算空转；`MiniWS` 改用整块位运算掩码提速并完善 RFC 6455 Ping/二进制帧处理。
-- **小组件交互优化**：详情弹窗与指示条解耦渲染，消除流式输出期每 `250ms` 重建弹窗导致的悬停提示闪烁与吞点击问题；窗口基准新增 `272K` 档位（模型上限表由 Python 单点同步注入）；热升级自动保留用户原地切换的 `EN / 中` 状态。
-- **后台守护与运维加固**：`--log` 改用 `RotatingFileHandler` 实现运行期自动轮转；`parse_transcript_metrics` 预解析时间戳降低重复开销；加固 `agyzh.sh`、`deploy_to_launchagent.sh`、`uninstall.sh` 与启动脚本的进程匹配、路径空格、状态同步与残留端口清理；`check_project.py` 新增全量 Bash 语法检查、版本一致性检查与打包后 JS 语法回归校验。
-- **词典完善**：补齐 2.34+ 缺失提示词条（`Applies to /btw and messages sent after this turn`、`Record Audio`、`Permissions cannot be changed while the agent is running`、`Edit Conversation Title`），清理冗余 HTML 实体键并统一术语。
 
 ---
 

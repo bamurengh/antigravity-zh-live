@@ -89,7 +89,7 @@ const console = { log() {}, warn() {} }; window.console = console;
 class N {
   constructor(t, tag = '', txt = '') { Object.assign(this, { nodeType: t, tagName: tag, id: '', className: '', isContentEditable: false, isConnected: true, parentNode: null, parentElement: null, firstChild: null, nextSibling: null, childNodes: [], children: [], _a: Object.create(null), _t: txt, style: {}, classList: { toggle() {}, contains: () => false } }); }
   get nodeValue() { return this.nodeType === 3 ? this._t : null; } set nodeValue(v) { if (this.nodeType === 3) this._t = String(v); }
-  get textContent() { return this.nodeType === 3 ? this._t : this.childNodes.map(c => c.textContent).join(''); } set textContent(v) { this._t = String(v); }
+  get textContent() { return this.nodeType === 3 || !this.childNodes.length ? this._t : this.childNodes.map(c => c.textContent).join(''); } set textContent(v) { this.childNodes = []; this.children = []; this.firstChild = null; this._t = String(v); }
   appendChild(c) { c.parentNode = this; c.parentElement = this.nodeType === 1 ? this : null; if (this.childNodes.length) this.childNodes.at(-1).nextSibling = c; else this.firstChild = c; this.childNodes.push(c); if (c.nodeType === 1) this.children.push(c); return c; }
   getAttribute(k) { return k in this._a ? this._a[k] : null; } setAttribute(k, v) { this._a[k] = String(v); } removeAttribute(k) { delete this._a[k]; }
   hasAttributes() { return Object.keys(this._a).length > 0; }
@@ -100,8 +100,8 @@ const body = new N(1, 'BODY'), sp = new N(1, 'P'), s0 = new N(3, '', 'Show '), s
 [s0, s1, s2].forEach(c => sp.appendChild(c)); body.appendChild(sp);
 const slug = new N(1, 'SPAN'); [new N(3, '', 'com'), new N(3, '', 'pact')].forEach(c => slug.appendChild(c)); body.appendChild(slug);
 const btn = new N(1, 'BUTTON'); btn.setAttribute('aria-label', 'Stop generating'); body.appendChild(btn);
-const tn = new N(3, '', 'Settings'), qn = new N(3, '', 'Your quota for Gemini 4 resets 2h 15m.'), fn = new N(3, '', '3 files changed'), dn = new N(3, '', '2h 15m');
-for (const n of [tn, qn, fn, dn]) { const e = new N(1, 'SPAN'); e.appendChild(n); body.appendChild(e); }
+const tn = new N(3, '', 'Settings'), qn = new N(3, '', 'Your quota for Gemini 4 resets 2h 15m.'), fn = new N(3, '', '3 files changed'), dn = new N(3, '', '2h 15m'), sn = new N(3, '', 'Run commands in sandbox; ask before sensitive operations.');
+for (const n of [tn, qn, fn, dn, sn]) { const e = new N(1, 'SPAN'); e.appendChild(n); body.appendChild(e); }
 const _obs = [], ids = Object.create(null); window.MutationObserver = class { constructor(cb) { this._cb = cb; _obs.push(this); } observe() {} disconnect() {} takeRecords() { return []; } };
 const mBtn = new N(1, 'BUTTON'); mBtn.setAttribute('data-testid', 'model-selector-trigger'); const mRow = new N(1, 'DIV'); mRow.appendChild(mBtn); mRow.appendChild(new N(1, 'SPAN')); body.appendChild(mRow); mRow.insertBefore = n => mRow.appendChild(n);
 const mk = t => { const n = new N(1, t.toUpperCase()); n.addEventListener = (ev, fn) => ((n._ev ||= {})[ev] = fn); n.attachShadow = () => ({ set innerHTML(_) { for (const id of ['w','p','pb','c','rs','rg','ct','md','sd','st']) ids[id] = mk('div'); }, getElementById: id => ids[id] || null }); return n; };
@@ -111,12 +111,26 @@ window.document = document;
 const eq = (n, a, b) => { if (a !== b) throw new Error(n + ': ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b)); };
 eq('拆句初始', s0.nodeValue, '显示更早的 3 个步骤'); s1.nodeValue = '4'; _obs[0]._cb([{ type: 'characterData', target: s1 }]); eq('拆句数字更新', s0.nodeValue, '显示更早的 4 个步骤');
 eq('纯小写命令保护', slug.textContent, 'compact'); eq('按钮属性翻译', btn.getAttribute('aria-label'), '停止生成');
-eq('配额直配', qn.nodeValue, '你的 Gemini 4 配额将在 2 小时 15 分钟 后重置。'); eq('计数后缀', fn.nodeValue, '更改了 3 个文件'); eq('复合时长', dn.nodeValue, '2小时15分');
+eq('配额直配', qn.nodeValue, '你的 Gemini 4 配额将在 2 小时 15 分钟 后重置。'); eq('计数后缀', fn.nodeValue, '更改了 3 个文件'); eq('复合时长', dn.nodeValue, '2小时15分'); eq('权限说明翻译', sn.nodeValue, '在沙箱中运行命令；敏感操作前询问。');
 btn.removeAttribute('aria-label'); _obs[0]._cb([{ type: 'attributes', target: btn }]); tn.nodeValue = 'Custom Label'; window.__agy_zh_enabled = false;
 eq('已删属性不复活', btn.getAttribute('aria-label'), null); eq('已改文本不覆写', tn.nodeValue, 'Custom Label');
 window.__agy_update_metrics({ targetConvId: '11111111-2222-3333-4444-555555555555', primary: { convId: '11111111-2222-3333-4444-555555555555', modelName: '<img src=x onerror=alert(1)>', contextLimit: 100000, contextTokens: 60000, inputTokens: 10000, cacheTokens: 50000, lastOutputTokens: 200, lastTps: 50, avgTps: 50, lastTurnAvgTps: 50, lastTurnOutputTokens: 200, lastTurnSteps: 1, lastTurnDurationSec: 4, totalOutputTokens: 200, modelSteps: 1, updatedAt: 1, recentSteps: [{ step: 1, label: '<b>R1</b>', kind: '"><svg/onload=1>', ctx: 60000, out: 200, dt: 4, tps: 50 }] } });
 ids.c._ev.click({ stopPropagation() {} }); const html = ids.pb.innerHTML || '';
 if (html.includes('<img') || html.includes('<svg') || html.includes('<b>') || !html.includes('&lt;img')) throw new Error('HUD XSS 未转义');
+let availW = 320;
+const host = mRow.children.find(x => x.id === '__agy_metrics_host');
+const chipNeed = () => (ids.rs.style.display === 'none' ? 0 : 18) + (ids.ct.style.display === 'none' ? 0 : ids.ct.textContent.length * 7 + 8) + (ids.st.textContent.length * 7 + 16);
+Object.defineProperty(mRow, 'clientWidth', { get: () => 200 + availW }); Object.defineProperty(mRow, 'scrollWidth', { get: () => 200 + availW });
+mRow.getBoundingClientRect = () => ({ left: 0, right: 200 + availW, width: 200 + availW, height: 32 });
+ids.c.getBoundingClientRect = () => ({ left: 0, right: chipNeed(), width: chipNeed(), height: 28 });
+host.getBoundingClientRect = () => { const w = host.style.display === 'none' ? 0 : Math.min(availW, chipNeed()); return { left: 0, right: w, width: w, height: 28 }; };
+const pushM = u => window.__agy_update_metrics({ targetConvId: '11111111-2222-3333-4444-555555555555', primary: { convId: '11111111-2222-3333-4444-555555555555', modelName: 'Test', contextLimit: 100000, contextTokens: 60000, inputTokens: 10000, cacheTokens: 50000, lastOutputTokens: 200, lastTps: 50, avgTps: 50, lastTurnAvgTps: 50, lastTurnOutputTokens: 200, lastTurnSteps: 1, lastTurnDurationSec: 4, totalOutputTokens: 200, modelSteps: 1, updatedAt: u, recentSteps: [] } });
+pushM(2); eq('宽屏完整显示', host.style.display, 'inline-flex'); eq('宽屏圆环可见', ids.rs.style.display, ''); eq('宽屏速度完整', ids.st.textContent, '上次平均 50 tok/s');
+availW = 160; pushM(3); eq('中屏精简显示', host.style.display, 'inline-flex'); eq('中屏圆环可见', ids.rs.style.display, ''); eq('中屏速度精简', ids.st.textContent, '50 t/s');
+availW = 120; pushM(4); eq('较窄优先完整TPS', host.style.display, 'inline-flex'); eq('较窄隐藏圆环', ids.rs.style.display, 'none'); eq('较窄完整TPS', ids.st.textContent, '上次平均 50 tok/s');
+availW = 70; pushM(5); eq('窄屏保留精简TPS', host.style.display, 'inline-flex'); eq('窄屏隐藏圆环', ids.rs.style.display, 'none'); eq('窄屏精简TPS', ids.st.textContent, '50 t/s');
+availW = 24; pushM(6); eq('极窄放不下自动隐藏', host.style.display, 'none');
+availW = 320; pushM(7); eq('拉宽后自动恢复', host.style.display, 'inline-flex'); eq('拉宽恢复圆环', ids.rs.style.display, ''); eq('拉宽恢复完整速度', ids.st.textContent, '上次平均 50 tok/s');
 """
     with tempfile.TemporaryDirectory() as td:
         fp = Path(td) / "reg.js"; fp.write_text(reg_js.replace("%%BUNDLE%%", bundle), encoding="utf-8")
