@@ -1,8 +1,8 @@
 {
   "_meta": {
-    "version": "2.4.6",
-    "target": "Antigravity 2.38.0",
-    "last_updated": "2026-12-07"
+    "version": "v34",
+    "target": "Antigravity 2.39.0",
+    "last_updated": "2026-12-09"
   },
   "New Conversation": "新建对话",
   "Projects": "项目",
@@ -3368,5 +3368,6 @@
   "Google Cloud": "Google Cloud",
   "Google Chat": "Google Chat",
   "Cloud Run": "Cloud Run",
-  "Quote": "引用"
+  "Quote": "引用",
+  "Scan the code to open this device in Remote Control, or": "扫描二维码在远程控制中打开此设备，或"
 }

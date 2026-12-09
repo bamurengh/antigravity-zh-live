@@ -190,7 +190,7 @@
   try { window.__agy_dict = dict; } catch (e) {}
 
   // ====== 常量 ======
-  var ENGINE_VERSION = '0.4.2';          // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
+  var ENGINE_VERSION = '0.4.3';          // 引擎版本：语义变化时递增，供注入器判断是否需要热替换
   var DICT_SIG = '%%DICT_SIG%%';         // 词典签名：词典热重载时变更，供注入器判断热替换
   var INIT_ZH = '%%INIT_ZH%%' !== 'false';
   var INIT_HUD = '%%INIT_HUD%%' !== 'false';
@@ -1326,6 +1326,7 @@
   var hudActiveConvId = null;
   var hudLastRouteId = undefined;
   var hudExpanded = false;
+  var hudStepsExpanded = false;
   var hudCapOverride = 0; // 0 = 自动
   var hudStyle = 'full';  // 'full' = 完整（上下文+速度） | 'speed' = 仅速度（与 2.38+ 原生上下文指示器互补）
   var hudEnabled = INIT_HUD;
@@ -1981,7 +1982,7 @@
     var rect = hudHost.getBoundingClientRect();
     var vw = window.innerWidth || 1200;
     var vh = window.innerHeight || 800;
-    var popW = 364;
+    var popW = 344;
     var left = Math.max(8, Math.min(rect.left, vw - popW - 8));
     popEl.style.left = Math.round(left) + 'px';
     if (rect.top < 320) {
@@ -2039,14 +2040,19 @@
       '@keyframes soft-pulse{0%,100%{opacity:1;}50%{opacity:.4;}}' +
       '.mid-dot{opacity:.38;padding:0 1px;}' +
       '.mono{font-family:inherit;font-variant-numeric:tabular-nums;}' +
-      '.pop{display:none;position:fixed;width:360px;padding:12px 14px;border-radius:12px;background:rgba(20,23,31,0.96);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,0.10);box-shadow:0 12px 32px rgba(0,0,0,0.42);z-index:2147483000;color:#e5e7eb;font-family:inherit;}' +
+      '.pop{display:none;position:fixed;width:340px;padding:10px 12px;border-radius:11px;background:rgba(20,23,31,0.96);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,0.10);box-shadow:0 12px 32px rgba(0,0,0,0.42);z-index:2147483000;color:#e5e7eb;font-family:inherit;}' +
       '.wrap.light .pop{background:rgba(255,255,255,0.98);border-color:rgba(15,23,42,0.11);box-shadow:0 12px 32px rgba(15,23,42,0.12);color:#111827;}' +
       '.wrap.expanded .pop{display:block;}' +
-      '.pop-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;}' +
+      '.pop-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;}' +
       '.head-left{display:flex;align-items:center;gap:6px;min-width:0;}' +
-      '.model-name{font-weight:600;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
-      '.conv-tag{font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(148,163,184,0.12);opacity:.62;font-family:inherit;font-variant-numeric:tabular-nums;flex-shrink:0;}' +
-      '.head-right{display:flex;align-items:center;gap:6px;flex-shrink:0;}' +
+      '.model-name{font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
+      '.head-right{display:flex;align-items:center;gap:5px;flex-shrink:0;}' +
+      '.style-seg{display:inline-flex;align-items:center;padding:1px;border-radius:999px;border:1px solid rgba(148,163,184,0.26);background:rgba(148,163,184,0.06);}' +
+      '.wrap.light .style-seg{border-color:rgba(15,23,42,0.12);background:rgba(15,23,42,0.04);}' +
+      '.style-btn{border:none;background:transparent;color:inherit;opacity:.68;border-radius:999px;padding:1px 6px;font-size:9.5px;line-height:1.4;cursor:pointer;transition:all .12s;white-space:nowrap;}' +
+      '.style-btn:hover{opacity:1;}' +
+      '.style-btn.active{opacity:1;background:#f3f4f6;color:#111827;font-weight:600;}' +
+      '.wrap.light .style-btn.active{background:#111827;color:#ffffff;}' +
       '.zh-toggle{border:1px solid rgba(148,163,184,0.28);background:transparent;color:inherit;border-radius:999px;padding:1.5px 7px;font-size:10px;line-height:1.4;cursor:pointer;opacity:.82;transition:all .12s;white-space:nowrap;}' +
       '.zh-toggle:hover{opacity:1;background:rgba(148,163,184,0.16);}' +
       '.zh-toggle.en{border-color:rgba(245,158,11,0.45);color:#fbbf24;opacity:1;}' +
@@ -2054,11 +2060,11 @@
       '.status-tag{display:inline-flex;align-items:center;gap:5px;font-size:10px;padding:2px 7px;border-radius:999px;background:rgba(148,163,184,0.12);opacity:.78;white-space:nowrap;flex-shrink:0;}' +
       '.status-tag.live{background:rgba(59,130,246,0.14);color:#60a5fa;opacity:1;}' +
       '.wrap.light .status-tag.live{background:rgba(37,99,235,0.09);color:#2563eb;}' +
-      '.ctx-block{padding:9px 10px;border-radius:9px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);margin-bottom:9px;}' +
+      '.ctx-block{padding:8px 9px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);margin-bottom:8px;}' +
       '.wrap.light .ctx-block{background:#f8fafc;border-color:rgba(15,23,42,0.08);}' +
-      '.ctx-row{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;margin-bottom:6px;}' +
+      '.ctx-row{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;margin-bottom:5px;}' +
       '.ctx-title{font-weight:500;opacity:.78;}' +
-      '.stack-track{display:flex;height:6px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;margin-bottom:7px;gap:1px;}' +
+      '.stack-track{display:flex;height:5px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;margin-bottom:6px;gap:1px;}' +
       '.stack-seg{height:100%;transition:width .25s ease;min-width:0;}' +
       '.seg-cache{background:#3b82f6;}' +
       '.wrap.light .seg-cache{background:#2563eb;}' +
@@ -2068,11 +2074,11 @@
       '.wrap.light .seg-out{background:#cbd5e1;}' +
       '.stack-track.warn .seg-cache{background:#f59e0b;}' +
       '.stack-track.danger .seg-cache{background:#ef4444;}' +
-      '.legend-row{display:flex;flex-wrap:wrap;gap:10px;font-size:10px;opacity:.72;margin-bottom:7px;}' +
+      '.legend-row{display:flex;flex-wrap:wrap;gap:9px;font-size:10px;opacity:.72;margin-bottom:6px;}' +
       '.leg{display:inline-flex;align-items:center;gap:4px;}' +
       '.leg-dot{width:6px;height:6px;border-radius:50%;display:inline-block;}' +
-      '.cap-row{display:flex;align-items:center;justify-content:space-between;font-size:10px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.12);}' +
-      '.cap-row+.cap-row{margin-top:6px;}' +
+      '.cap-row{display:flex;align-items:center;justify-content:space-between;font-size:10px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.12);}' +
+      '.cap-row+.cap-row{margin-top:5px;}' +
       '.wrap.light .cap-row{border-top-color:rgba(15,23,42,0.07);}' +
       '.cap-label{opacity:.65;}' +
       '.cap-group{display:flex;gap:3px;}' +
@@ -2080,22 +2086,28 @@
       '.cap-btn:hover{opacity:1;background:rgba(148,163,184,0.12);}' +
       '.cap-btn.active{opacity:1;background:#f3f4f6;color:#111827;font-weight:600;}' +
       '.wrap.light .cap-btn.active{background:#111827;color:#ffffff;}' +
-      '.cap-note{font-size:9.5px;opacity:.5;line-height:1.35;margin-top:5px;}' +
-      '.tele-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-auto-rows:1fr;border:1px solid rgba(255,255,255,0.08);border-radius:9px;overflow:hidden;margin-bottom:9px;}' +
+      '.tele-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-auto-rows:1fr;border:1px solid rgba(255,255,255,0.08);border-radius:8px;overflow:hidden;margin-bottom:8px;}' +
       '.wrap.light .tele-grid{border-color:rgba(15,23,42,0.08);}' +
-      '.tele-cell{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:7px 9px;background:transparent;}' +
+      '.tele-cell{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:6px 8px;background:transparent;}' +
       '.tele-cell:nth-child(1),.tele-cell:nth-child(2){border-bottom:1px solid rgba(255,255,255,0.07);}' +
       '.tele-cell:nth-child(odd){border-right:1px solid rgba(255,255,255,0.07);}' +
       '.wrap.light .tele-cell:nth-child(1),.wrap.light .tele-cell:nth-child(2){border-bottom-color:rgba(15,23,42,0.07);}' +
       '.wrap.light .tele-cell:nth-child(odd){border-right-color:rgba(15,23,42,0.07);}' +
-      '.tele-cell .k{font-size:9.5px;opacity:.58;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
-      '.tele-cell .v{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
-      '.steps-title{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;font-weight:600;opacity:.78;margin-bottom:4px;}' +
-      '.steps-hint{font-size:9.5px;font-weight:400;opacity:.5;}' +
+      '.tele-cell .k{font-size:9.5px;opacity:.58;margin-bottom:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
+      '.tele-cell .v{font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
+      '.steps-title{display:flex;justify-content:space-between;align-items:center;font-size:10.5px;font-weight:600;opacity:.78;margin-bottom:3px;}' +
+      '.steps-hint{font-size:9.5px;font-weight:400;opacity:.52;font-variant-numeric:tabular-nums;}' +
       '.steps-list{display:flex;flex-direction:column;gap:2px;font-size:10px;font-family:inherit;font-variant-numeric:tabular-nums;}' +
-      '.step-head{display:grid;grid-template-columns:46px 34px 46px 42px 34px 1fr;gap:4px;padding:2px 4px;font-size:9px;opacity:.48;font-family:inherit;border-bottom:1px solid rgba(148,163,184,0.12);margin-bottom:2px;}' +
+      '.steps-list.expanded{max-height:240px;overflow-y:auto;padding-right:2px;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.35) transparent;}' +
+      '.steps-list.expanded::-webkit-scrollbar{width:4px;}' +
+      '.steps-list.expanded::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.32);border-radius:999px;}' +
+      '.steps-toggle{display:flex;justify-content:center;align-items:center;gap:4px;width:100%;margin-top:4px;padding:3px 6px;border:1px solid rgba(255,255,255,0.08);border-radius:6px;background:rgba(255,255,255,0.025);color:inherit;font:inherit;font-size:10px;opacity:.76;cursor:pointer;transition:background .12s,opacity .12s;}' +
+      '.steps-toggle:hover{opacity:1;background:rgba(148,163,184,0.12);}' +
+      '.wrap.light .steps-toggle{border-color:rgba(15,23,42,0.08);background:#f8fafc;}' +
+      '.wrap.light .steps-toggle:hover{background:rgba(15,23,42,0.06);}' +
+      '.step-head{display:grid;grid-template-columns:44px 32px 44px 40px 34px 1fr;gap:4px;padding:2px 4px;font-size:9px;opacity:.48;font-family:inherit;border-bottom:1px solid rgba(148,163,184,0.12);margin-bottom:2px;}' +
       '.wrap.light .step-head{border-bottom-color:rgba(15,23,42,0.08);}' +
-      '.step-row{display:grid;grid-template-columns:46px 34px 46px 42px 34px 1fr;align-items:center;gap:4px;padding:2.5px 4px;border-radius:4px;}' +
+      '.step-row{display:grid;grid-template-columns:44px 32px 44px 40px 34px 1fr;align-items:center;gap:4px;padding:2.5px 4px;border-radius:4px;}' +
       '.step-row:nth-child(odd){background:rgba(148,163,184,0.05);}' +
       '.wrap.light .step-row:nth-child(odd){background:rgba(15,23,42,0.025);}' +
       '.st-kind{font-family:inherit;font-size:9.5px;opacity:.68;}' +
@@ -2150,6 +2162,13 @@
     if (popEl) {
       popEl.addEventListener('click', function(e) {
         e.stopPropagation();
+        var stepsBtn = e.target && e.target.closest ? e.target.closest('.steps-toggle') : null;
+        if (stepsBtn) {
+          hudStepsExpanded = !hudStepsExpanded;
+          renderHud();
+          if (hudExpanded) positionPopover();
+          return;
+        }
         var zhBtn = e.target && e.target.closest ? e.target.closest('.zh-toggle') : null;
         if (zhBtn) {
           toggleZhEnabled();
@@ -2488,6 +2507,7 @@
     }
 
     if (!hudExpanded) {
+      hudStepsExpanded = false;
       lastPopRenderKey = '';
       return;
     }
@@ -2499,7 +2519,7 @@
       var popWorking = isWorking;
       var popRenderKey = [
         isDark ? 1 : 0, zhOn ? 1 : 0, hudCapOverride, hudStyle, nativeCtx ? 1 : 0, limit,
-        popWorking ? 1 : 0, anchorModel.name,
+        popWorking ? 1 : 0, hudStepsExpanded ? 1 : 0, anchorModel.name,
         m ? m.convId : '', m ? m.updatedAt : 0,
         m ? m.modelSteps : 0, m ? m.totalOutputTokens : 0, ctxTok
       ].join('|');
@@ -2512,12 +2532,14 @@
         var active = hudCapOverride === val ? ' active' : '';
         return '<button class="cap-btn' + active + '" data-cap="' + val + '">' + label + '</button>';
       }).join('');
-      var styleRowHtml =
-        '<div class="cap-row"><span class="cap-label">底栏样式</span><div class="cap-group">' +
-          '<button class="cap-btn style-btn' + (hudStyle === 'full' ? ' active' : '') + '" data-style="full">完整</button>' +
-          '<button class="cap-btn style-btn' + (hudStyle === 'speed' ? ' active' : '') + '" data-style="speed">仅速度</button>' +
-        '</div></div>' +
-        (nativeCtx ? '<div class="cap-note">已检测到新版原生上下文指示器，可切换“仅速度”避免底栏重复显示圆环</div>' : '');
+      var speedBtnTitle = nativeCtx
+        ? '已检测到原生上下文指示器，切换为“TPS”可避免底栏重复显示圆环'
+        : '仅在底栏展示实时/历史生成速度';
+      var styleSegHtml =
+        '<span class="style-seg" title="切换底栏小组件样式">' +
+          '<button type="button" class="style-btn' + (hudStyle === 'full' ? ' active' : '') + '" data-style="full" title="底栏同时显示上下文与速度">完整</button>' +
+          '<button type="button" class="style-btn' + (hudStyle === 'speed' ? ' active' : '') + '" data-style="speed" title="' + speedBtnTitle + '">TPS</button>' +
+        '</span>';
 
       var zhBtnHtml = '<button type="button" class="zh-toggle' + (zhOn ? '' : ' en') + '" title="点击原地切换中/英文（免刷新）">' + (zhOn ? '中' : 'EN') + '</button>';
 
@@ -2528,19 +2550,17 @@
         popBody.innerHTML =
           '<div class="pop-head">' +
             '<div class="head-left"><span class="model-name">' + escapeHtml(anchorModel.name) + '</span></div>' +
-            '<div class="head-right">' + zhBtnHtml + emptyBadge + '</div>' +
+            '<div class="head-right">' + styleSegHtml + zhBtnHtml + emptyBadge + '</div>' +
           '</div>' +
           '<div class="ctx-block">' +
             '<div class="ctx-row">' +
-              '<span class="ctx-title">上下文窗口</span>' +
+              '<span class="ctx-title">上下文</span>' +
               '<span class="mono">0 / ' + formatExact(limit) + ' (0.0%)</span>' +
             '</div>' +
             '<div class="stack-track"></div>' +
-            '<div class="cap-row"><span class="cap-label">窗口基准</span><div class="cap-group">' + capBtns + '</div></div>' +
-            styleRowHtml +
-            '<div class="cap-note">注：Gemini 底层支持 1M，Antigravity 常在 256K~512K 触发自动压缩</div>' +
+            '<div class="cap-row"><span class="cap-label" title="Gemini 底层支持 1M，Antigravity 常在 256K~512K 触发自动压缩">窗口基准</span><div class="cap-group">' + capBtns + '</div></div>' +
           '</div>' +
-          '<div class="empty">当前为新对话，发送消息并完成首次模型调用后自动展示遥测数据。</div>';
+          '<div class="empty">发送消息并完成首次模型调用后显示遥测数据。</div>';
         return;
       }
 
@@ -2551,25 +2571,45 @@
       var inputPct = limit > 0 ? Math.min(Math.max(0, 100 - cachePct), (100 * inputTok / limit)) : 0;
       var outPct = limit > 0 ? Math.min(Math.max(0, 100 - cachePct - inputPct), (100 * outTok / limit)) : 0;
 
-      var steps = (m.recentSteps || []).slice().reverse();
-      var maxStepTps = 1;
-      for (var i = 0; i < steps.length; i++) {
-        if (steps[i].tps && steps[i].tps > maxStepTps) maxStepTps = steps[i].tps;
+      var allSteps = m.recentSteps || [];
+      var totalStepCount = m.modelSteps || allSteps.length;
+      var stepsSectionHtml = '';
+      if (allSteps.length > 0) {
+        var stepsReversed = allSteps.slice().reverse();
+        var extraCount = Math.max(0, stepsReversed.length - 3);
+        var visibleSteps = (hudStepsExpanded || extraCount === 0) ? stepsReversed : stepsReversed.slice(0, 3);
+        var maxStepTps = 1;
+        for (var i = 0; i < visibleSteps.length; i++) {
+          if (visibleSteps[i].tps && visibleSteps[i].tps > maxStepTps) maxStepTps = visibleSteps[i].tps;
+        }
+        var rowsHtml = visibleSteps.map(function(s) {
+          var w = s.tps ? Math.max(8, Math.round(100 * s.tps / maxStepTps)) : 0;
+          var tpsLabel = s.tps ? (s.tps + ' t/s') : '-';
+          var dtLabel = s.dt !== null && s.dt !== undefined ? (s.dt + 's') : '-';
+          var shortId = (s.label || ('#' + s.step)).replace(/^第/, 'R').replace(/轮·/, '·');
+          return '<div class="step-row" title="上下文 ' + formatExact(s.ctx) + '｜输出 ' + formatExact(s.out) + '｜耗时 ' + dtLabel + '">' +
+            '<span class="st-id">' + shortId + '</span>' +
+            '<span class="st-kind">' + (s.kind || '调用') + '</span>' +
+            '<span class="st-ctx">' + formatTok(s.ctx) + '</span>' +
+            '<span class="st-out">' + formatTok(s.out) + '</span>' +
+            '<span class="st-dt">' + dtLabel + '</span>' +
+            '<span class="st-tps">' + tpsLabel + '<i class="st-bar" style="width:' + w + '%"></i></span>' +
+          '</div>';
+        }).join('');
+        var countLabel = (totalStepCount > allSteps.length)
+          ? ('近 ' + allSteps.length + ' / 共 ' + totalStepCount + ' 步')
+          : ('共 ' + allSteps.length + ' 步');
+        var toggleBtnHtml = extraCount > 0
+          ? ('<button type="button" class="steps-toggle">' +
+              (hudStepsExpanded ? '收起至最近 3 次 ▴' : ('展开其余 ' + extraCount + ' 次 ▾')) +
+            '</button>')
+          : '';
+        stepsSectionHtml =
+          '<div class="steps-title"><span>调用轨迹明细</span><span class="steps-hint">' + countLabel + '</span></div>' +
+          '<div class="step-head"><span>步次</span><span>类型</span><span>上下文</span><span>输出</span><span style="text-align:right">耗时</span><span style="text-align:right">速度</span></div>' +
+          '<div class="steps-list' + (hudStepsExpanded ? ' expanded' : '') + '">' + rowsHtml + '</div>' +
+          toggleBtnHtml;
       }
-      var rowsHtml = steps.map(function(s) {
-        var w = s.tps ? Math.max(8, Math.round(100 * s.tps / maxStepTps)) : 0;
-        var tpsLabel = s.tps ? (s.tps + ' t/s') : '-';
-        var dtLabel = s.dt !== null && s.dt !== undefined ? (s.dt + 's') : '-';
-        var shortId = (s.label || ('#' + s.step)).replace(/^第/, 'R').replace(/轮·/, '·');
-        return '<div class="step-row" title="上下文 ' + formatExact(s.ctx) + '｜输出 ' + formatExact(s.out) + '｜耗时 ' + dtLabel + '">' +
-          '<span class="st-id">' + shortId + '</span>' +
-          '<span class="st-kind">' + (s.kind || '调用') + '</span>' +
-          '<span class="st-ctx">' + formatTok(s.ctx) + '</span>' +
-          '<span class="st-out">' + formatTok(s.out) + '</span>' +
-          '<span class="st-dt">' + dtLabel + '</span>' +
-          '<span class="st-tps">' + tpsLabel + '<i class="st-bar" style="width:' + w + '%"></i></span>' +
-        '</div>';
-      }).join('');
 
       var tipHtml = pct >= 50
         ? '<div class="warn-tip"><span>上下文已过半，可压缩历史释放窗口</span><button type="button" class="compact-btn">填入 /compact</button></div>'
@@ -2584,19 +2624,19 @@
         : '';
       var lastStepVal = m.lastTps !== null && m.lastTps !== undefined ? (m.lastTps + ' tok/s') : '-';
       var allAvgVal = m.avgTps !== null && m.avgTps !== undefined ? (m.avgTps + ' tok/s') : '-';
-      var convShort = m.convShort ? '<span class="conv-tag">#' + escapeHtml(m.convShort) + '</span>' : '';
+      var convTitleAttr = m.convShort ? (' title="会话 #' + escapeHtml(m.convShort) + '"') : '';
       var turnDurSuffix = (m.lastTurnDurationSec !== null && m.lastTurnDurationSec !== undefined)
         ? (' · ' + (m.lastTurnDurationSec >= 60 ? (Math.floor(m.lastTurnDurationSec / 60) + 'm' + Math.round(m.lastTurnDurationSec % 60) + 's') : (m.lastTurnDurationSec + 's')))
         : '';
 
       popBody.innerHTML =
         '<div class="pop-head">' +
-          '<div class="head-left"><span class="model-name">' + escapeHtml(m.modelName || '未知模型') + '</span>' + convShort + '</div>' +
-          '<div class="head-right">' + zhBtnHtml + statusBadge + '</div>' +
+          '<div class="head-left"><span class="model-name"' + convTitleAttr + '>' + escapeHtml(m.modelName || '未知模型') + '</span></div>' +
+          '<div class="head-right">' + styleSegHtml + zhBtnHtml + statusBadge + '</div>' +
         '</div>' +
         '<div class="ctx-block">' +
           '<div class="ctx-row">' +
-            '<span class="ctx-title">上下文窗口</span>' +
+            '<span class="ctx-title">上下文</span>' +
             '<span class="mono">' + formatExact(ctxTok) + ' / ' + formatExact(limit) + ' (' + pctStr + ')</span>' +
           '</div>' +
           '<div class="stack-track' + (pct >= 85 ? ' danger' : (pct >= 65 ? ' warn' : '')) + '">' +
@@ -2609,17 +2649,15 @@
             '<span class="leg"><i class="leg-dot" style="background:' + (isDark ? 'rgba(96,165,250,0.55)' : '#93c5fd') + '"></i>新增 ' + formatTok(inputTok) + '</span>' +
             '<span class="leg"><i class="leg-dot" style="background:' + (isDark ? 'rgba(148,163,184,0.6)' : '#cbd5e1') + '"></i>输出 ' + formatTok(outTok) + '</span>' +
           '</div>' +
-          '<div class="cap-row"><span class="cap-label">窗口基准</span><div class="cap-group">' + capBtns + '</div></div>' +
-          styleRowHtml +
-          '<div class="cap-note">注：Gemini 底层支持 1M，Antigravity 常在 256K~512K 触发自动压缩</div>' +
+          '<div class="cap-row"><span class="cap-label" title="Gemini 底层支持 1M，Antigravity 常在 256K~512K 触发自动压缩">窗口基准</span><div class="cap-group">' + capBtns + '</div></div>' +
         '</div>' +
         '<div class="tele-grid">' +
-          '<div class="tele-cell" title="纯模型生成均速（不含工具执行等待）' + lastE2eNote + '"><div class="k">' + (popWorking ? '本轮模型均速' : '上次模型均速') + ' (' + (m.lastTurnSteps || 1) + '步' + turnDurSuffix + ')</div><div class="v mono">' + lastAvgVal + '</div></div>' +
-          '<div class="tele-cell"><div class="k">最近单步速度</div><div class="v mono">' + lastStepVal + '</div></div>' +
-          '<div class="tele-cell"><div class="k">全会话总平均</div><div class="v mono">' + allAvgVal + '</div></div>' +
+          '<div class="tele-cell" title="纯模型生成均速（不含工具执行等待）' + lastE2eNote + '"><div class="k">' + (popWorking ? '本轮均速' : '上次均速') + ' (' + (m.lastTurnSteps || 1) + '步' + turnDurSuffix + ')</div><div class="v mono">' + lastAvgVal + '</div></div>' +
+          '<div class="tele-cell"><div class="k">最近单步</div><div class="v mono">' + lastStepVal + '</div></div>' +
+          '<div class="tele-cell"><div class="k">会话均速</div><div class="v mono">' + allAvgVal + '</div></div>' +
           '<div class="tele-cell"><div class="k">本轮 / 累计产出</div><div class="v mono">' + formatTok(m.lastTurnOutputTokens) + ' / ' + formatTok(m.totalOutputTokens) + '</div></div>' +
         '</div>' +
-        (rowsHtml ? '<div class="steps-title"><span>调用轨迹明细</span><span class="steps-hint">悬停查看精确字节</span></div><div class="step-head"><span>步次</span><span>类型</span><span>上下文</span><span>输出</span><span style="text-align:right">耗时</span><span style="text-align:right">速度</span></div><div class="steps-list">' + rowsHtml + '</div>' : '') +
+        stepsSectionHtml +
         tipHtml;
     }
   }

@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).parent.resolve()))
 from doctor import MiniWS, DEVTOOLS_PORT_FILE, DICT_FILE, is_antigravity_page  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
-APP_VERSION = "0.4.2"
+APP_VERSION = "0.4.3"
 POLL_INTERVAL = 6.0
 # 事件驱动架构下的兜底心跳间隔：真实写入/路由切换/页面刷新均由 kqueue + CDP Page 事件毫秒级唤醒
 ACTIVE_POLL_INTERVAL = 2.0
@@ -617,8 +617,8 @@ def _advance_agg_state(agg, steps, stop_at, base_idx, conv_id, file_mtime):
                 "dt": round(dt, 1) if dt is not None else None,
                 "tps": tps,
             })
-            if len(recent_steps) > 12:
-                del recent_steps[:-6]
+            if len(recent_steps) > 500:
+                del recent_steps[:-500]
 
     agg["model_raw"] = model_raw
     agg["last_ctx"] = last_ctx
@@ -746,7 +746,7 @@ def _finalize_metrics(conv_id, agg, last_rec, mtime_sec):
         "mtimeSec": mtime_sec,
         "totalOutputTokens": agg["total_out"],
         "modelSteps": model_steps,
-        "recentSteps": agg["recent_steps"][-6:],
+        "recentSteps": list(agg["recent_steps"]),
         "updatedAt": int(mtime_sec * 1000),
     }
 

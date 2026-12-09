@@ -1,4 +1,4 @@
-# Antigravity 汉化工具（v0.4.2 · 适配 Antigravity 2.38.0）
+# Antigravity 汉化工具（v0.4.3 · 词典 v34 · 适配 Antigravity 2.39.0）
 
 轻量、安全、非侵入式的 Antigravity 界面实时汉化方案。不修改 Antigravity 任何安装文件，纯本地运行，仅通过本机 `127.0.0.1` CDP 调试接口注入 DOM 翻译脚本。
 
@@ -8,7 +8,7 @@
 
 ## 快速安装（macOS）
 
-> **环境要求**：macOS、Antigravity 2.34+（当前已适配至 **2.38.0**）、Python 3.8+（系统自带 `/usr/bin/python3` 即可，纯标准库实现，**无需任何 `pip` 或 `npm` 依赖**）。
+> **环境要求**：macOS、Antigravity 2.34+（当前已适配至 **2.39.0**）、Python 3.8+（系统自带 `/usr/bin/python3` 即可，纯标准库实现，**无需任何 `pip` 或 `npm` 依赖**）。
 
 ### 1. 获取项目代码
 
@@ -42,7 +42,7 @@ bash deploy_to_launchagent.sh
 
 - **非侵入式实时汉化**
   - 不修改 `/Applications/Antigravity.app` 任何文件，升级客户端无需重新打补丁。
-  - 内置 **3360+ 条**适配 Antigravity 2.38.0 的精选词典，支持空白归一化、大小写兜底、分桶短语切分、首字符索引动态正则及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
+  - 内置 **3360+ 条**适配 Antigravity 2.39.0 的精选词典，支持空白归一化、大小写兜底、分桶短语切分、首字符索引动态正则及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
   - 严格防误翻：`TreeWalker` 子树剪枝 + 祖先链保护，彻底跳过代码块、输入框、SVG、路径与 URL，短词启用防拆句保护，严格模式下杜绝中英混杂。
 - **轻量化与低系统占用**
   - **前端极速低开销**：采用无原型词典 + 惰性 `dictLower` / 前缀 Trie、双字符静态前缀索引动态正则、有界翻译结果缓存（4096 槽位）与严格模式零分配流式扫描；以零回调纯 JS 指针游标 + 原生 C++ `querySelectorAll` 精准属性提取替代全量 `TreeWalker` 与重复 `closest()` 祖先爬树；事件/路由驱动重扫与锚点脏标缓存消除日常周期性全页扫描与强制回流。
@@ -204,7 +204,7 @@ antigravity-zh-live/
 ├── uninstall.sh                    # 一键完整卸载脚本（支持 --keep-dict 保留词典备份）
 ├── run_observer_plus.py            # 后台注入守护进程（持久 WS、多级退避、签名短路、增量解析与日志轮转）
 ├── observer_plus.js                # DOM 翻译引擎与 Shadow DOM 上下文/Token 小组件
-├── dict.json                       # 汉化词典（适配 Antigravity 2.38.0，3360+ 条）
+├── dict.json                       # 汉化词典（词典 v34，适配 Antigravity 2.39.0，3360+ 条）
 ├── doctor.py                       # 只读健康诊断工具（同时提供 MiniWS 与页面过滤供注入器复用）
 ├── check_project.py                # 词典质量、版本一致性、语法、增量解析与参数防呆自检工具
 ├── .gitignore                      # Git 忽略规则（排除系统临时文件、运行状态与日志）
@@ -227,6 +227,10 @@ antigravity-zh-live/
 ---
 
 ## 更新日志
+
+### v0.4.3（2026-12-09）
+
+- **小组件弹窗精简与完整调用轨迹展开**：精简弹窗排版与冗余说明，将底栏样式切换（`完整` / `TPS`）移至弹窗顶部；「调用轨迹明细」默认仅展示最近 3 次，其余可点击一键展开查看全量步骤（支持滚动浏览，单会话最多保留 500 步）。
 
 ### v0.4.2（2026-12-07）
 
