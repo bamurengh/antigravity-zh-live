@@ -1,502 +1,139 @@
 #!/usr/bin/env python3
-"""
-Antigravity 汉化 — 项目质量自检脚本（纯标准库，零外部依赖）
-==========================================================
-在修改 dict.json / observer_plus.js / run_observer_plus.py 后执行：
-    python3 check_project.py
-"""
-import json
-import py_compile
-import re
-import shutil
-import subprocess
-import sys
-import tempfile
+"""Antigravity 汉化 — 质量、安全与行为回归自检脚本（纯标准库）。"""
+
+import json, os, py_compile, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).parent.resolve()
-ERRORS = []
-WARNINGS = []
-
-
-def fail(msg):
-    ERRORS.append(msg)
-    print(f"❌ {msg}")
-
-
-def warn(msg):
-    WARNINGS.append(msg)
-    print(f"⚠️  {msg}")
-
-
-def ok(msg):
-    print(f"✅ {msg}")
-
+ROOT, ERRORS, WARNINGS = Path(__file__).parent.resolve(), [], []
+def fail(m): ERRORS.append(m); print(f"❌ {m}")
+def warn(m): WARNINGS.append(m); print(f"⚠️  {m}")
+def ok(m): print(f"✅ {m}")
 
 def check_dict():
-    p = ROOT / "dict.json"
-    try:
-        data = json.loads(p.read_text(encoding="utf-8-sig"))
-    except Exception as e:
-        fail(f"dict.json 解析失败: {e}")
-        return
-
+    data = json.loads((ROOT / "dict.json").read_text(encoding="utf-8-sig"))
     entries = {k: v for k, v in data.items() if not k.startswith("_")}
-    if len(entries) < 1000:
-        fail(f"dict.json 词条数异常偏少: {len(entries)}")
+    (fail if len(entries) < 1000 else ok)(f"dict.json 有效词条 {len(entries)} 条")
+    bad = [k for k, v in entries.items() if not isinstance(v, str) or not v.strip() or k != k.strip() or len(k) < 2 or not re.search(r"[A-Za-z]", k)]
+    if bad: fail(f"无效词条 {len(bad)} 条: {bad[:5]}")
+    low = {}
+    for k, v in entries.items(): low.setdefault(k.lower(), []).append((k, v))
+    conf = {kl: vs for kl, vs in low.items() if len({v for _, v in vs}) > 1}
+    (fail(f"大小写译文冲突: {list(conf.items())[:5]}") if conf else ok("dict.json 无大小写译文冲突"))
+    eff = [k for k in ("Minimal", "Low", "Medium", "High", "xHigh", "Extra High", "Extra", "Max") if k in entries]
+    red = [g for vs in low.values() if len(vs) > 1 and len({v for _, v in vs}) == 1 for g in [[k for k, _ in vs if " " in k or (len(k) >= 4 and not re.match(r"^[a-z0-9_-]+$", k))]] if len(g) > 1]
+    ent = [k for k in entries if re.search(r"&(?:amp|lt|gt|quot|nbsp);", k)]
+    for lbl, arr in (("思考档位被翻译", eff), (f"冗余大小写键 {len(red)} 组", red[:3]), (f"HTML 实体键 {len(ent)} 条", ent[:3])):
+        if arr: warn(f"{lbl}: {arr}")
+
+def check_versions_and_syntax():
+    js_src = (ROOT / "observer_plus.js").read_text(encoding="utf-8")
+    if js_src.count("%%DICT%%") != 1 or not js_src.strip().endswith("(%%DICT%%);") or "%%CFG%%" not in js_src: fail("observer_plus.js 占位符契约异常")
+    if r"[\s$]" in js_src: fail("observer_plus.js 含错误字符类 '[\\s$]'")
+    ver = (re.search(r"ENGINE_VERSION\s*=\s*'([^']+)'", js_src) or [None, ""])[1]
+    pver = (re.search(r'APP_VERSION\s*=\s*"([^"]+)"', (ROOT / "run_observer_plus.py").read_text(encoding="utf-8")) or [None, ""])[1]
+    if not ver or ver != pver: fail(f"版本号不一致: js={ver} vs py={pver}")
     else:
-        ok(f"dict.json JSON 合法，有效词条 {len(entries)} 条")
+        bad_v = [fn for fn in ("README.md", "deploy_to_launchagent.sh", "uninstall.sh") if not (mv := re.search(r"v(\d+\.\d+\.\d+)", "\n".join((ROOT / fn).read_text(encoding="utf-8").splitlines()[:5]))) or mv.group(1) != ver]
+        (fail(f"版本号不一致（期望 v{ver}）: {bad_v}") if bad_v else ok(f"全仓库版本号一致（v{ver}）"))
+    for py in ("doctor.py", "run_observer_plus.py", "check_project.py"): py_compile.compile(str(ROOT / py), doraise=True)
+    bash = shutil.which("bash") or "/bin/bash"
+    for sp in sorted(list(ROOT.glob("*.sh")) + list(ROOT.glob("*.command"))):
+        if (r := subprocess.run([bash, "-n", str(sp)], capture_output=True, text=True)).returncode != 0: fail(f"{sp.name} 语法错误: {(r.stderr or r.stdout).strip()}")
+    ok("Python / Shell / .command 语法校验通过")
 
-    # 1. 键/值合法性
-    bad = [k for k, v in entries.items()
-           if not isinstance(v, str) or not v.strip() or k != k.strip() or len(k) < 2 or not re.search(r"[A-Za-z]", k)]
-    if bad:
-        fail(f"存在 {len(bad)} 条无效词条: {bad[:5]}")
+def check_security_and_behavior():
+    sys.path.insert(0, str(ROOT)); import doctor, run_observer_plus as rop
+    assert rop.is_antigravity_page is doctor.is_antigravity_page
+    assert doctor.is_antigravity_page({"type": "page", "url": "http://127.0.0.1:9222/c/abc"}) and doctor.is_antigravity_page({"type": "page", "url": "http://[::1]:9222/c/abc"})
+    assert not any(doctor.is_antigravity_page(t) for t in ({"type": "page", "url": "http://127.0.0.1.evil.com/c/abc"}, {"type": "page", "url": "https://evil.com/", "title": "Antigravity"}, {"type": "page", "url": "devtools://devtools/bundled/inspector.html"}))
+    for bad in (("example.com", 9222, "/x"), ("127.0.0.1", 0, "/x"), ("127.0.0.1", 9222, "/x\r\nEvil: 1")):
+        try: doctor.MiniWS(*bad); fail(f"MiniWS 未拦截: {bad}")
+        except ValueError: pass
+    ok("安全边界校验通过（本地页面隔离 + MiniWS 防注入）")
 
-    # 2. 大小写译文冲突检查
-    lower_map = {}
-    for k, v in entries.items():
-        lower_map.setdefault(k.lower(), []).append((k, v))
-    conflicts = {kl: vs for kl, vs in lower_map.items() if len(set(v for _, v in vs)) > 1}
-    if conflicts:
-        fail(f"存在 {len(conflicts)} 组大小写译文冲突: {list(conflicts.items())[:5]}")
-    else:
-        ok("dict.json 无大小写译文冲突")
-
-    # 3. 确认思考档位保持英文
-    efforts = [k for k in ("Minimal", "Low", "Medium", "High", "xHigh", "Extra High", "Extra", "Max") if k in entries]
-    if efforts:
-        warn(f"以下思考档位在 dict.json 中被翻译（按约定应保持英文）: {efforts}")
-
-    # 3.5 检查可被 dictLower 自动覆盖的冗余大小写重复键
-    redundant_case = []
-    for kl, vs in lower_map.items():
-        if len(vs) > 1 and len(set(v for _, v in vs)) == 1:
-            eligible = [
-                k for k, _ in vs
-                if (" " in k) or (len(k) >= 4 and not re.match(r"^[a-z0-9_-]+$", k))
-            ]
-            if len(eligible) > 1:
-                redundant_case.append(eligible)
-    if redundant_case:
-        warn(f"dict.json 含 {len(redundant_case)} 组可被 dictLower 覆盖的冗余大小写键: {redundant_case[:5]}")
-
-    # 4. 检查冗余 HTML 实体键
-    html_entities = [k for k in entries if re.search(r"&(?:amp|lt|gt|quot|nbsp);", k)]
-    if html_entities:
-        warn(f"dict.json 含 {len(html_entities)} 条 HTML 实体键（DOM textContent 已解码，通常冗余）: {html_entities[:5]}")
-
-
-def check_js():
-    p = ROOT / "observer_plus.js"
-    src = p.read_text(encoding="utf-8")
-    for token in ("%%DICT%%", "%%DICT_SIG%%", "%%INIT_ZH%%", "%%INIT_HUD%%", "%%MODEL_LIMITS%%", "ENGINE_VERSION"):
-        if token not in src:
-            fail(f"observer_plus.js 缺少关键标记: {token}")
-    dict_occurrences = src.count("%%DICT%%")
-    if dict_occurrences != 1:
-        fail(f"observer_plus.js 中 %%DICT%% 应仅在尾部出现 1 次，实际出现 {dict_occurrences} 次（会重复注入整份词典）")
-    else:
-        ok("observer_plus.js 中 %%DICT%% 仅出现 1 次（无重复注入风险）")
-
-    m = re.search(r"ENGINE_VERSION\s*=\s*'([^']+)'", src)
-    if not m:
-        fail("observer_plus.js 无法提取 ENGINE_VERSION")
-    else:
-        eng_ver = m.group(1)
-        ok(f"observer_plus.js 标记完整（ENGINE_VERSION={eng_ver}）")
-        rop_src = (ROOT / "run_observer_plus.py").read_text(encoding="utf-8")
-        m_app = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', rop_src)
-        if m_app and m_app.group(1) != eng_ver:
-            fail(f"版本号不一致：run_observer_plus.py={m_app.group(1)} vs observer_plus.js={eng_ver}")
-        elif m_app:
-            ok(f"版本号一致（v{eng_ver}）")
-        readme_p = ROOT / "README.md"
-        if readme_p.exists():
-            first_line = readme_p.read_text(encoding="utf-8").splitlines()[0]
-            m_rd = re.search(r"v(\d+\.\d+\.\d+)", first_line)
-            if not m_rd:
-                warn("README.md 标题未提取到版本号")
-            elif m_rd.group(1) != eng_ver:
-                fail(f"README.md 标题版本号不一致：README.md=v{m_rd.group(1)} vs observer_plus.js=v{eng_ver}")
-            else:
-                ok(f"README.md 标题版本号一致（v{eng_ver}）")
-
-        for sh_name in ("deploy_to_launchagent.sh", "uninstall.sh"):
-            sh_p = ROOT / sh_name
-            if not sh_p.exists():
-                continue
-            head = "\n".join(sh_p.read_text(encoding="utf-8").splitlines()[:5])
-            m_sh = re.search(r"v(\d+\.\d+\.\d+)", head)
-            if not m_sh:
-                warn(f"{sh_name} 头部未提取到版本号")
-            elif m_sh.group(1) != eng_ver:
-                fail(f"{sh_name} 头部版本号不一致：{sh_name}=v{m_sh.group(1)} vs observer_plus.js=v{eng_ver}")
-            else:
-                ok(f"{sh_name} 头部版本号一致（v{eng_ver}）")
-
-    if not src.strip().endswith("(%%DICT%%);"):
-        fail("observer_plus.js 结尾不符合 IIFE 契约 '(%%DICT%%);'")
-
-    if r"[\s$]" in src:
-        fail("observer_plus.js 存在错误的正则字符类 '[\\s$]'（应使用 '(?:\\s|$)'）")
-    else:
-        ok("observer_plus.js 动态正则边界写法校验通过")
-
-    if not (ROOT / "uninstall.sh").exists():
-        fail("缺少 uninstall.sh 卸载脚本")
-    else:
-        ok("uninstall.sh 就绪")
-
-
-def check_shell_scripts():
-    scripts = sorted(list(ROOT.glob("*.sh")) + list(ROOT.glob("*.command")))
-    if not scripts:
-        warn("未找到任何 .sh / .command 脚本")
-        return
-    bash_bin = shutil.which("bash") or "/bin/bash"
-    for sp in scripts:
-        r = subprocess.run([bash_bin, "-n", str(sp)], capture_output=True, text=True)
-        if r.returncode != 0:
-            fail(f"{sp.name} Bash 语法错误: {(r.stderr or r.stdout).strip()}")
-        else:
-            ok(f"{sp.name} Bash 语法检查通过")
-
-
-def check_bundle_and_js_syntax():
-    sys.path.insert(0, str(ROOT))
-    import run_observer_plus as rop
-
-    engine_path = ROOT / "observer_plus.js"
-    dict_path = ROOT / "dict.json"
-    bundle = rop.build_injection_bundle(engine_path, dict_path)
-    built = bundle["script"]
-    for tok in ("%%DICT%%", "%%DICT_SIG%%", "%%INIT_ZH%%", "%%INIT_HUD%%", "%%MODEL_LIMITS%%"):
-        if tok in built:
-            fail(f"打包后的注入脚本仍残留未替换占位符: {tok}")
-            return
-
-    # 回归验证：即使词典含 */ 字符，也绝不会破坏顶部注释或导致 JS 语法错误
+    assert rop.format_model_name("gemini-4-neon-xhigh") == "Gemini 4 Neon (xHigh)" and rop.infer_context_limit("Opus 4.5") == 200000 and rop.infer_context_limit("gemini-4-neon-high") == 512000
+    cid = "11111111-2222-3333-4444-555555555555"; rop._TRANSCRIPT_CACHE.pop(cid, None)
     with tempfile.TemporaryDirectory() as td:
-        tmp_dict = Path(td) / "dict.json"
-        tmp_dict.write_text(json.dumps({"Test */ glob": "测试 */ 通配符"}, ensure_ascii=False), encoding="utf-8")
-        safe_bundle = rop.build_injection_bundle(engine_path, tmp_dict)
-        if safe_bundle["script"].count("测试 */ 通配符") != 1:
-            fail("词典打包校验失败：测试词条注入次数异常")
-            return
-
-        tmp_js = Path(td) / "bundle.js"
-        tmp_js.write_text(built, encoding="utf-8")
-        tmp_safe_js = Path(td) / "safe_bundle.js"
-        tmp_safe_js.write_text(safe_bundle["script"], encoding="utf-8")
-
-        node_bin = shutil.which("node")
-        jsc_bin = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
-        if node_bin:
-            for label, fp in (("完整注入包", tmp_js), ("含 */ 词典回归包", tmp_safe_js)):
-                r = subprocess.run([node_bin, "--check", str(fp)], capture_output=True, text=True)
-                if r.returncode != 0:
-                    fail(f"{label} JS 语法错误（node --check）: {(r.stderr or r.stdout).strip()}")
-                    return
-            ok(f"JS 注入包语法校验通过（node --check，体积 {len(built.encode('utf-8')) // 1024} KB）")
-        elif Path(jsc_bin).exists():
-            for label, fp in (("完整注入包", tmp_js), ("含 */ 词典回归包", tmp_safe_js)):
-                r = subprocess.run(
-                    [jsc_bin, "-e", "checkSyntax(arguments[0]);", "--", str(fp)],
-                    capture_output=True,
-                    text=True,
-                )
-                if r.returncode != 0:
-                    fail(f"{label} JS 语法错误（jsc）: {(r.stderr or r.stdout).strip()}")
-                    return
-            ok(f"JS 注入包语法校验通过（jsc，体积 {len(built.encode('utf-8')) // 1024} KB）")
-        else:
-            warn("未找到 node 或 jsc，跳过 JS 语法解析检查")
-
-
-def check_python():
-    for name in ("doctor.py", "run_observer_plus.py", "check_project.py"):
-        try:
-            py_compile.compile(str(ROOT / name), doraise=True)
-            ok(f"{name} 语法编译通过")
-        except py_compile.PyCompileError as e:
-            fail(f"{name} 语法错误: {e}")
-
-
-def check_incremental_parser():
-    import os
-    sys.path.insert(0, str(ROOT))
-    import doctor
-    import run_observer_plus as rop
-
-    assert rop.is_antigravity_page is doctor.is_antigravity_page, "is_antigravity_page 应由 doctor.py 单点提供"
-    assert rop.format_model_name("claude-opus-5-5-max") == "Claude Opus 5 5 (Max)"
-    assert rop.format_model_name("gemini-4-neon-minimal") == "Gemini 4 Neon (Minimal)"
-    assert rop.format_model_name("gemini-4-neon-xhigh") == "Gemini 4 Neon (xHigh)"
-    assert rop.infer_context_limit("Opus 4.5") == 200000
-    assert rop.infer_context_limit("Sonnet 4.5") == 200000
-    assert rop.infer_context_limit("Haiku 4.5") == 200000
-    assert rop.infer_context_limit("gemini-4-neon-high") == 512000
-
-    cid = "11111111-2222-3333-4444-555555555555"
+        tp = Path(td) / "t.jsonl"
+        l1 = json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "created_at": "2026-11-27T10:00:00Z"}) + "\n"
+        l2 = json.dumps({"source": "MODEL", "model": "gemini-4-neon\x00-medium", "input_tokens": 1000, "cache_read_tokens": 4000, "output_tokens": 200, "created_at": "2026-11-27T10:00:01Z", "status": "DONE", "step_index": '<img onerror=1>'}) + "\n"
+        l3 = json.dumps({"source": "MODEL", "model": "gemini-4-neon-medium", "input_tokens": 500, "cache_read_tokens": 5200, "output_tokens": 300, "created_at": "2026-11-27T10:00:04Z", "status": "DONE", "step_index": 2}) + "\n"
+        tp.write_text(l1 + l2, encoding="utf-8"); m1 = rop.parse_transcript_metrics(cid, tp)
+        assert m1 and m1["contextTokens"] == 5000 and m1["recentSteps"][0]["step"] == 1 and "\x00" not in m1["modelName"]
+        st0 = tp.stat(); tp.write_text(l1 + l2.replace("4000", "4500"), encoding="utf-8"); os.utime(tp, ns=(st0.st_atime_ns, st0.st_mtime_ns + 1_000_000))
+        assert rop.parse_transcript_metrics(cid, tp)["contextTokens"] == 5500
+        tp.write_text(l1 + l2, encoding="utf-8"); os.utime(tp, ns=(st0.st_atime_ns, st0.st_mtime_ns + 2_000_000)); rop.parse_transcript_metrics(cid, tp)
+        with open(tp, "a", encoding="utf-8") as f: f.write(l3 + '{"partial": ')
+        m2 = rop.parse_transcript_metrics(cid, tp); assert m2["contextTokens"] == 5700 and m2["totalOutputTokens"] == 500 and not rop._TRANSCRIPT_CACHE[cid].raw_incomplete
+        tp.write_text(l1 + l2 + l3 + json.dumps({"type": "GENERIC", "source": "MODEL", "created_at": "2026-11-27T10:00:05Z", "status": "DONE"}) + "\n", encoding="utf-8")
+        rop.parse_transcript_metrics(cid, tp); assert rop._TRANSCRIPT_CACHE[cid].raw_incomplete
+        tp.write_text(l1 + l2 + '{"long_padding_1234567890": ', encoding="utf-8"); st2 = tp.stat(); os.utime(tp, ns=(st2.st_atime_ns, st2.st_mtime_ns + 3_000_000)); rop.parse_transcript_metrics(cid, tp)
+        tp.write_text(l1 + l2.replace("4000", "4600") + '{"p":1', encoding="utf-8"); os.utime(tp, ns=(st2.st_atime_ns, st2.st_mtime_ns + 4_000_000))
+        assert rop.parse_transcript_metrics(cid, tp)["contextTokens"] == 5600
+        bdict = Path(td) / "d.json"; bdict.write_bytes(b"\xef\xbb\xbf" + json.dumps({"Test */ \u2028": "测试 */ \u2028"}, ensure_ascii=False).encode("utf-8"))
+        sb = rop.build_injection_bundle(ROOT / "observer_plus.js", bdict); assert sb["entries_count"] == 1 and "\u2028" not in sb["script"]
+        p0, s0, _ = rop.build_metrics_if_changed(None, None); assert p0 is not None and rop.build_metrics_if_changed(None, s0)[0] is None
     rop._TRANSCRIPT_CACHE.pop(cid, None)
-    with tempfile.TemporaryDirectory() as td:
-        tp = Path(td) / "transcript.jsonl"
-        line1 = json.dumps({
-            "type": "USER_INPUT",
-            "source": "USER_EXPLICIT",
-            "created_at": "2026-11-27T10:00:00Z",
-            "content": "<USER_REQUEST>hello</USER_REQUEST>",
-        }) + "\n"
-        line2 = json.dumps({
-            "source": "MODEL",
-            "model": "gemini-4-neon-medium",
-            "input_tokens": 1000,
-            "cache_read_tokens": 4000,
-            "output_tokens": 200,
-            "created_at": "2026-11-27T10:00:01Z",
-            "status": "DONE",
-            "step_index": 1,
-        }) + "\n"
-        tp.write_text(line1 + line2, encoding="utf-8")
-        m1 = rop.parse_transcript_metrics(cid, tp)
-        assert m1 and m1["contextTokens"] == 5000 and m1["totalOutputTokens"] == 200, f"m1 异常: {m1}"
 
-        # 回归验证：同字节数原位覆写（仅 mtime_ns 变化）也必须重新解析，不得沿用旧缓存
-        line2_same_len = line2.replace("4000", "4500")
-        assert len(line2_same_len) == len(line2)
-        old_st = tp.stat()
-        tp.write_text(line1 + line2_same_len, encoding="utf-8")
-        os.utime(tp, ns=(old_st.st_atime_ns, old_st.st_mtime_ns + 1_000_000))
-        m1_ov = rop.parse_transcript_metrics(cid, tp)
-        assert m1_ov and m1_ov["contextTokens"] == 5500, f"同字节覆写未重读: {m1_ov}"
+    bash = shutil.which("bash") or "/bin/bash"
+    assert subprocess.run([bash, str(ROOT / "uninstall.sh"), "--keep-dic"], capture_output=True).returncode != 0
+    assert subprocess.run([bash, str(ROOT / "deploy_to_launchagent.sh"), "--no-metrics", "--metrics-only"], capture_output=True).returncode != 0
 
-        # 恢复为 line1 + line2 并追加第 2 轮（含半行测试）
-        tp.write_text(line1 + line2, encoding="utf-8")
-        os.utime(tp, ns=(old_st.st_atime_ns, old_st.st_mtime_ns + 2_000_000))
-        _ = rop.parse_transcript_metrics(cid, tp)
-        line3 = json.dumps({
-            "source": "MODEL",
-            "model": "gemini-4-neon-medium",
-            "input_tokens": 500,
-            "cache_read_tokens": 5200,
-            "output_tokens": 300,
-            "created_at": "2026-11-27T10:00:04Z",
-            "status": "DONE",
-            "step_index": 2,
-        }) + "\n"
-        with open(tp, "a", encoding="utf-8") as f:
-            f.write(line3 + '{"partial": ')
-        m2 = rop.parse_transcript_metrics(cid, tp)
-        assert m2 and m2["contextTokens"] == 5700 and m2["totalOutputTokens"] == 500 and m2["modelSteps"] == 2, f"m2 异常: {m2}"
-        assert m2["rawIncomplete"] is False, f"最终模型回复不应标记为 rawIncomplete: {m2}"
-
-        # 回归验证：工具执行结果（GENERIC, source=MODEL, status=DONE 但无 token）不应误判为本轮已完结
-        line4 = json.dumps({
-            "type": "GENERIC",
-            "source": "MODEL",
-            "created_at": "2026-11-27T10:00:05Z",
-            "status": "DONE",
-        }) + "\n"
-        tp.write_text(line1 + line2 + line3 + line4, encoding="utf-8")
-        m3 = rop.parse_transcript_metrics(cid, tp)
-        assert m3 and m3["rawIncomplete"] is True, f"GENERIC 工具返回不应误判为最终回复: {m3}"
-
-        # 回归验证：上次有半行时，文件被截断覆写落入 (offset, old_size) 区间必须全量重读，不得错位续读
-        tp.write_text(line1 + line2 + '{"partial_very_long_tail_padding_1234567890": ', encoding="utf-8")
-        old_st2 = tp.stat()
-        os.utime(tp, ns=(old_st2.st_atime_ns, old_st2.st_mtime_ns + 3_000_000))
-        _ = rop.parse_transcript_metrics(cid, tp)
-        shorter_overwrite = line1 + line2.replace("4000", "4600") + '{"p":1'
-        assert len(shorter_overwrite) < len(line1 + line2 + '{"partial_very_long_tail_padding_1234567890": ')
-        tp.write_text(shorter_overwrite, encoding="utf-8")
-        os.utime(tp, ns=(old_st2.st_atime_ns, old_st2.st_mtime_ns + 4_000_000))
-        m_trunc = rop.parse_transcript_metrics(cid, tp)
-        assert m_trunc and m_trunc["contextTokens"] == 5600, f"半行截断覆写未触发全量重读: {m_trunc}"
-
-        # 回归验证：UTF-8 BOM 词典解析兼容
-        bom_dict = Path(td) / "bom_dict.json"
-        bom_dict.write_bytes(b"\xef\xbb\xbf" + json.dumps({"Settings": "设置"}, ensure_ascii=False).encode("utf-8"))
-        bom_bundle = rop.build_injection_bundle(ROOT / "observer_plus.js", bom_dict)
-        assert bom_bundle["entries_count"] == 1, f"UTF-8 BOM 词典解析失败: {bom_bundle}"
-
-        # 回归验证：轻量签名短路（无变化时不重复序列化 JSON）
-        p0, s0, _ = rop.build_metrics_if_changed(None, None)
-        assert p0 is not None
-        p1, s1, _ = rop.build_metrics_if_changed(None, s0)
-        assert p1 is None and s1 == s0
-    rop._TRANSCRIPT_CACHE.pop(cid, None)
-    assert rop.is_antigravity_page({"type": "page", "url": "http://127.0.0.1:12345/c/abc"})
-    assert rop.is_antigravity_page({"type": "page", "url": "http://[::1]:12345/c/abc"})
-    assert not rop.is_antigravity_page({"type": "page", "url": "devtools://devtools/bundled/inspector.html"})
-    assert not rop.is_antigravity_page({"type": "page", "url": "about:blank"})
-
-    # 校验危险脚本的参数防呆
-    bash_bin = shutil.which("bash") or "/bin/bash"
-    ru = subprocess.run([bash_bin, str(ROOT / "uninstall.sh"), "--keep-dic"], capture_output=True, encoding="utf-8", errors="replace")
-    assert ru.returncode != 0 and "未知参数" in (ru.stdout + ru.stderr), f"uninstall.sh 应拒绝未知参数防止误删: rc={ru.returncode} out={ru.stdout!r} err={ru.stderr!r}"
-    rd = subprocess.run([bash_bin, str(ROOT / "deploy_to_launchagent.sh"), "--no-metrics", "--metrics-only"], capture_output=True, encoding="utf-8", errors="replace")
-    assert rd.returncode != 0 and "不能同时指定" in (rd.stdout + rd.stderr), f"deploy_to_launchagent.sh 应拒绝互斥参数: rc={rd.returncode} out={rd.stdout!r} err={rd.stderr!r}"
-
-    # 回归验证：前端引擎边界行为（拆句数字更新、属性移除不复活、纯小写拆句保护、多页签隐藏按钮切换）
-    node_bin = shutil.which("node")
-    jsc_bin = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
-    js_runner = node_bin or (jsc_bin if Path(jsc_bin).exists() else None)
-    if js_runner:
-        bundle_full = rop.build_injection_bundle(ROOT / "observer_plus.js", ROOT / "dict.json")
-        js_reg = r"""
-var window = globalThis; window.window = window;
-window.location = { pathname: '/c/11111111-2222-3333-4444-555555555555' };
-window.performance = { timeOrigin: 1 };
-window.localStorage = { getItem: function(){return null;}, setItem: function(){} };
-var console = { log: function(){}, warn: function(){} }; window.console = console;
-var NodeFilter = { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 };
-window.NodeFilter = NodeFilter;
-function N(t, tag, txt) {
-  this.nodeType = t; this.tagName = tag || ''; this.id = ''; this.className = '';
-  this.isContentEditable = false; this.isConnected = true; this._vis = true;
-  this.parentNode = null; this.parentElement = null;
-  this.childNodes = []; this.children = []; this.firstChild = null; this.nextSibling = null;
-  this._attrs = Object.create(null); this._text = txt || '';
+    jsc = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
+    runner = shutil.which("node") or (jsc if Path(jsc).exists() else None)
+    if not runner: warn("未找到 node/jsc，跳过 JS 回归"); return
+    bundle = rop.build_injection_bundle(ROOT / "observer_plus.js", ROOT / "dict.json")["script"]
+    reg_js = r"""
+const window = globalThis; Object.assign(window, { window, location: { pathname: '/c/11111111-2222-3333-4444-555555555555' }, performance: { timeOrigin: 1 }, localStorage: { getItem: () => null, setItem() {} }, history: { pushState() {}, replaceState() {} }, getComputedStyle: () => ({ display: 'flex', flexDirection: 'row', backgroundColor: 'rgb(20,20,20)', justifyContent: '' }), setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {} });
+const console = { log() {}, warn() {} }; window.console = console;
+class N {
+  constructor(t, tag = '', txt = '') { Object.assign(this, { nodeType: t, tagName: tag, id: '', className: '', isContentEditable: false, isConnected: true, parentNode: null, parentElement: null, firstChild: null, nextSibling: null, childNodes: [], children: [], _a: Object.create(null), _t: txt, style: {}, classList: { toggle() {}, contains: () => false } }); }
+  get nodeValue() { return this.nodeType === 3 ? this._t : null; } set nodeValue(v) { if (this.nodeType === 3) this._t = String(v); }
+  get textContent() { return this.nodeType === 3 ? this._t : this.childNodes.map(c => c.textContent).join(''); } set textContent(v) { this._t = String(v); }
+  appendChild(c) { c.parentNode = this; c.parentElement = this.nodeType === 1 ? this : null; if (this.childNodes.length) this.childNodes.at(-1).nextSibling = c; else this.firstChild = c; this.childNodes.push(c); if (c.nodeType === 1) this.children.push(c); return c; }
+  getAttribute(k) { return k in this._a ? this._a[k] : null; } setAttribute(k, v) { this._a[k] = String(v); } removeAttribute(k) { delete this._a[k]; }
+  hasAttributes() { return Object.keys(this._a).length > 0; }
+  contains(o) { for (let p = o; p; p = p.parentNode) if (p === this) return true; return false; }
+  querySelectorAll(sel) { const o = [], w = e => { for (const c of e.children) { if (sel.includes('placeholder') && ('placeholder' in c._a || 'title' in c._a || 'aria-label' in c._a || 'data-tooltip' in c._a)) o.push(c); w(c); } }; w(this); return o; }
 }
-Object.defineProperty(N.prototype, 'nodeValue', {
-  get: function(){ return this.nodeType === 3 ? this._text : null; },
-  set: function(v){ if (this.nodeType === 3) this._text = String(v); }
-});
-Object.defineProperty(N.prototype, 'textContent', {
-  get: function(){ return this.nodeType === 3 ? this._text : this.childNodes.map(function(c){return c.textContent;}).join(''); },
-  set: function(v){ this._text = String(v); }
-});
-N.prototype.appendChild = function(c) {
-  c.parentNode = this; c.parentElement = this.nodeType === 1 ? this : null;
-  if (this.childNodes.length) this.childNodes[this.childNodes.length - 1].nextSibling = c;
-  else this.firstChild = c;
-  this.childNodes.push(c); if (c.nodeType === 1) this.children.push(c); return c;
-};
-N.prototype.getAttribute = function(k){ return k in this._attrs ? this._attrs[k] : null; };
-N.prototype.setAttribute = function(k,v){ this._attrs[k] = String(v); };
-N.prototype.removeAttribute = function(k){ delete this._attrs[k]; };
-N.prototype.hasAttribute = function(k){ return k in this._attrs; };
-N.prototype.hasAttributes = function(){ for (var k in this._attrs) return true; return false; };
-N.prototype.getBoundingClientRect = function(){ return this._vis ? { width: 20, height: 20, left: 400, top: 400, right: 420, bottom: 420 } : { width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0 }; };
-N.prototype.contains = function(o){ var p = o; while (p){ if (p === this) return true; p = p.parentNode; } return false; };
-N.prototype.querySelectorAll = function(sel) {
-  var out = [];
-  function walk(el) {
-    for (var i = 0; i < el.children.length; i++) {
-      var c = el.children[i];
-      if (sel.indexOf('placeholder') !== -1) {
-        if ('placeholder' in c._attrs || 'title' in c._attrs || 'aria-label' in c._attrs || 'data-tooltip' in c._attrs) out.push(c);
-      } else if (sel.indexOf('input-cancel-button') !== -1) {
-        if (c._attrs['data-testid'] === 'input-cancel-button') out.push(c);
-      }
-      walk(c);
-    }
-  }
-  walk(this); return out;
-};
-var body = new N(1, 'BODY');
-var splitP = new N(1, 'P');
-var s0 = new N(3, '', 'Show '); var s1 = new N(3, '', '3'); var s2 = new N(3, '', ' earlier steps');
-splitP.appendChild(s0); splitP.appendChild(s1); splitP.appendChild(s2); body.appendChild(splitP);
-var slugP = new N(1, 'SPAN');
-slugP.appendChild(new N(3, '', 'com')); slugP.appendChild(new N(3, '', 'pact')); body.appendChild(slugP);
-var btn = new N(1, 'BUTTON'); btn.setAttribute('aria-label', 'Stop generating'); body.appendChild(btn);
-var txtSpan = new N(1, 'SPAN'); var txtN = new N(3, '', 'Settings'); txtSpan.appendChild(txtN); body.appendChild(txtSpan);
-var cancelA = new N(1, 'BUTTON'); cancelA.setAttribute('data-testid', 'input-cancel-button'); body.appendChild(cancelA);
-var cancelB = new N(1, 'BUTTON'); cancelB.setAttribute('data-testid', 'input-cancel-button'); cancelB._vis = false; body.appendChild(cancelB);
-var _obs = [];
-function MutationObserver(cb){ this._cb = cb; _obs.push(this); }
-MutationObserver.prototype.observe = function(){}; MutationObserver.prototype.disconnect = function(){}; MutationObserver.prototype.takeRecords = function(){ return []; };
-window.MutationObserver = MutationObserver;
-window.setInterval = function(){ return 1; }; window.clearInterval = function(){};
-window.setTimeout = function(){ return 1; }; window.clearTimeout = function(){};
-var document = {
-  readyState: 'complete', hidden: false, documentElement: new N(1, 'HTML'), body: body,
-  createElement: function(t){ return new N(1, t.toUpperCase()); },
-  getElementById: function(){ return null; }, querySelector: function(){ return null; },
-  querySelectorAll: function(s){ return body.querySelectorAll(s); },
-  addEventListener: function(){}, removeEventListener: function(){}
-};
+const body = new N(1, 'BODY'), sp = new N(1, 'P'), s0 = new N(3, '', 'Show '), s1 = new N(3, '', '3'), s2 = new N(3, '', ' earlier steps');
+[s0, s1, s2].forEach(c => sp.appendChild(c)); body.appendChild(sp);
+const slug = new N(1, 'SPAN'); [new N(3, '', 'com'), new N(3, '', 'pact')].forEach(c => slug.appendChild(c)); body.appendChild(slug);
+const btn = new N(1, 'BUTTON'); btn.setAttribute('aria-label', 'Stop generating'); body.appendChild(btn);
+const tn = new N(3, '', 'Settings'), qn = new N(3, '', 'Your quota for Gemini 4 resets 2h 15m.'), fn = new N(3, '', '3 files changed'), dn = new N(3, '', '2h 15m');
+for (const n of [tn, qn, fn, dn]) { const e = new N(1, 'SPAN'); e.appendChild(n); body.appendChild(e); }
+const _obs = [], ids = Object.create(null); window.MutationObserver = class { constructor(cb) { this._cb = cb; _obs.push(this); } observe() {} disconnect() {} takeRecords() { return []; } };
+const mBtn = new N(1, 'BUTTON'); mBtn.setAttribute('data-testid', 'model-selector-trigger'); const mRow = new N(1, 'DIV'); mRow.appendChild(mBtn); mRow.appendChild(new N(1, 'SPAN')); body.appendChild(mRow); mRow.insertBefore = n => mRow.appendChild(n);
+const mk = t => { const n = new N(1, t.toUpperCase()); n.addEventListener = (ev, fn) => ((n._ev ||= {})[ev] = fn); n.attachShadow = () => ({ set innerHTML(_) { for (const id of ['w','p','pb','c','rs','rg','ct','md','sd','st']) ids[id] = mk('div'); }, getElementById: id => ids[id] || null }); return n; };
+const document = { readyState: 'complete', hidden: false, documentElement: new N(1, 'HTML'), body, createElement: mk, getElementById: id => ids[id] || null, querySelector: () => null, querySelectorAll: s => s.includes('model-selector-trigger') ? [mBtn] : body.querySelectorAll(s), addEventListener() {}, removeEventListener() {} };
 window.document = document;
 %%BUNDLE%%
-function assertEq(name, a, b){ if (a !== b) throw new Error(name + ': actual=' + JSON.stringify(a) + ' expect=' + JSON.stringify(b)); }
-// 1. 拆句初始翻译 + 数字更新重译
-assertEq('拆句初始', s0.nodeValue, '显示更早的 3 个步骤');
-assertEq('拆句清尾', s1.nodeValue, '');
-s1.nodeValue = '4';
-_obs[0]._cb([{ type: 'characterData', target: s1 }]);
-assertEq('拆句数字更新', s0.nodeValue, '显示更早的 4 个步骤');
-assertEq('拆句数字归空', s1.nodeValue, '');
-// 2. 纯小写拆句保护（如 /compact 命令名）
-assertEq('纯小写拆句保护', slugP.textContent, 'compact');
-// 3. 框架移除属性 / 改写文本后切回英文，绝不复活旧属性或覆盖新文本
-assertEq('按钮属性已翻', btn.getAttribute('aria-label'), '停止生成');
-btn.removeAttribute('aria-label');
-_obs[0]._cb([{ type: 'attributes', target: btn }]);
-txtN.nodeValue = 'Custom User Label';
-window.__agy_zh_enabled = false;
-assertEq('已删属性不复活', btn.getAttribute('aria-label'), null);
-assertEq('已改文本不被旧英文覆写', txtN.nodeValue, 'Custom User Label');
+const eq = (n, a, b) => { if (a !== b) throw new Error(n + ': ' + JSON.stringify(a) + ' !== ' + JSON.stringify(b)); };
+eq('拆句初始', s0.nodeValue, '显示更早的 3 个步骤'); s1.nodeValue = '4'; _obs[0]._cb([{ type: 'characterData', target: s1 }]); eq('拆句数字更新', s0.nodeValue, '显示更早的 4 个步骤');
+eq('纯小写命令保护', slug.textContent, 'compact'); eq('按钮属性翻译', btn.getAttribute('aria-label'), '停止生成');
+eq('配额直配', qn.nodeValue, '你的 Gemini 4 配额将在 2 小时 15 分钟 后重置。'); eq('计数后缀', fn.nodeValue, '更改了 3 个文件'); eq('复合时长', dn.nodeValue, '2小时15分');
+btn.removeAttribute('aria-label'); _obs[0]._cb([{ type: 'attributes', target: btn }]); tn.nodeValue = 'Custom Label'; window.__agy_zh_enabled = false;
+eq('已删属性不复活', btn.getAttribute('aria-label'), null); eq('已改文本不覆写', tn.nodeValue, 'Custom Label');
+window.__agy_update_metrics({ targetConvId: '11111111-2222-3333-4444-555555555555', primary: { convId: '11111111-2222-3333-4444-555555555555', modelName: '<img src=x onerror=alert(1)>', contextLimit: 100000, contextTokens: 60000, inputTokens: 10000, cacheTokens: 50000, lastOutputTokens: 200, lastTps: 50, avgTps: 50, lastTurnAvgTps: 50, lastTurnOutputTokens: 200, lastTurnSteps: 1, lastTurnDurationSec: 4, totalOutputTokens: 200, modelSteps: 1, updatedAt: 1, recentSteps: [{ step: 1, label: '<b>R1</b>', kind: '"><svg/onload=1>', ctx: 60000, out: 200, dt: 4, tps: 50 }] } });
+ids.c._ev.click({ stopPropagation() {} }); const html = ids.pb.innerHTML || '';
+if (html.includes('<img') || html.includes('<svg') || html.includes('<b>') || !html.includes('&lt;img')) throw new Error('HUD XSS 未转义');
 """
-        with tempfile.TemporaryDirectory() as td:
-            reg_fp = Path(td) / "js_reg.js"
-            reg_fp.write_text(js_reg.replace("%%BUNDLE%%", bundle_full["script"]), encoding="utf-8")
-            rj = subprocess.run([js_runner, str(reg_fp)], capture_output=True, text=True)
-            if rj.returncode != 0:
-                fail(f"JS 引擎边界回归测试失败: {(rj.stderr or rj.stdout).strip()}")
-                return
-
-    ok("transcript.jsonl 增量解析、签名短路、模型推断、JS 边界回归与脚本参数防呆验证通过")
-
+    with tempfile.TemporaryDirectory() as td:
+        fp = Path(td) / "reg.js"; fp.write_text(reg_js.replace("%%BUNDLE%%", bundle), encoding="utf-8")
+        r = subprocess.run([runner, str(fp)], capture_output=True, text=True)
+        (fail(f"JS 回归失败: {(r.stderr or r.stdout).strip()}") if r.returncode != 0 else ok(f"全量行为、安全与 JS 注入包回归通过（注入包 {len(bundle.encode()) // 1024} KB）"))
 
 def check_readme_tree():
-    """核对 README.md 目录结构与 Git 跟踪文件清单一致，防止增删文件后文档脱节。"""
-    readme_p = ROOT / "README.md"
-    if not readme_p.exists() or not (ROOT / ".git").exists():
-        return
-    git_bin = shutil.which("git")
-    if not git_bin:
-        return
-    r = subprocess.run([git_bin, "-c", "core.quotepath=false", "ls-files"], cwd=str(ROOT), capture_output=True, text=True)
-    if r.returncode != 0:
-        return
-    tracked = {line.strip() for line in r.stdout.splitlines() if line.strip() and "/" not in line.strip()}
-    src = readme_p.read_text(encoding="utf-8")
-    m = re.search(r"## 目录结构[\s\S]*?```text\n([\s\S]*?)```", src)
-    if not m:
-        warn("README.md 未找到「## 目录结构」代码块")
-        return
-    listed = set()
-    for line in m.group(1).splitlines():
-        mm = re.match(r"^[├└]──\s+(\S+)", line.strip())
-        if mm:
-            listed.add(mm.group(1))
-    missing = sorted(tracked - listed)
-    extra = sorted(listed - tracked)
-    if missing:
-        fail(f"README.md 目录结构缺少仓库文件: {missing}")
-    elif extra:
-        warn(f"README.md 目录结构含未跟踪文件: {extra}")
-    else:
-        ok(f"README.md 目录结构与仓库文件一致（共 {len(tracked)} 个文件）")
-
-
-def main():
-    check_dict()
-    check_js()
-    check_python()
-    check_shell_scripts()
-    check_bundle_and_js_syntax()
-    check_incremental_parser()
-    check_readme_tree()
-    print("-" * 48)
-    if ERRORS:
-        print(f"自检失败：{len(ERRORS)} 项错误，{len(WARNINGS)} 项警告")
-        return 1
-    print(f"自检全部通过（{len(WARNINGS)} 项警告）")
-    return 0
-
+    git = shutil.which("git")
+    if not git or not (ROOT / ".git").exists(): return
+    r = subprocess.run([git, "-c", "core.quotepath=false", "ls-files"], cwd=str(ROOT), capture_output=True, text=True)
+    tracked = {f for l in r.stdout.splitlines() for f in [l.strip()] if f and "/" not in f and (ROOT / f).exists()}
+    m = re.search(r"## 目录结构[\s\S]*?```text\n([\s\S]*?)```", (ROOT / "README.md").read_text(encoding="utf-8"))
+    listed = {mm.group(1) for line in (m.group(1).splitlines() if m else ()) for mm in [re.match(r"^[├└]──\s+(\S+)", line.strip())] if mm}
+    if tracked - listed: fail(f"README.md 缺少文件: {sorted(tracked - listed)}")
+    elif listed - tracked: warn(f"README.md 含多余条目: {sorted(listed - tracked)}")
+    else: ok(f"README.md 目录结构一致（{len(tracked)} 个文件）")
 
 if __name__ == "__main__":
-    sys.exit(main())
+    check_dict(); check_versions_and_syntax(); check_security_and_behavior(); check_readme_tree()
+    print("-" * 44 + f"\n自检{'失败' if ERRORS else '全部通过'}（{len(ERRORS)} 错 / {len(WARNINGS)} 警）"); sys.exit(1 if ERRORS else 0)

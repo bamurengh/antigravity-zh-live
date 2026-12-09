@@ -1,4 +1,4 @@
-# Antigravity 汉化工具（v0.4.3 · 词典 v34 · 适配 Antigravity 2.39.0）
+# Antigravity 汉化工具（v0.5.0 · 词典 v34 · 适配 Antigravity 2.39.0）
 
 轻量、安全、非侵入式的 Antigravity 界面实时汉化方案。不修改 Antigravity 任何安装文件，纯本地运行，仅通过本机 `127.0.0.1` CDP 调试接口注入 DOM 翻译脚本。
 
@@ -45,8 +45,8 @@ bash deploy_to_launchagent.sh
   - 内置 **3360+ 条**适配 Antigravity 2.39.0 的精选词典，支持空白归一化、大小写兜底、分桶短语切分、首字符索引动态正则及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
   - 严格防误翻：`TreeWalker` 子树剪枝 + 祖先链保护，彻底跳过代码块、输入框、SVG、路径与 URL，短词启用防拆句保护，严格模式下杜绝中英混杂。
 - **轻量化与低系统占用**
-  - **前端极速低开销**：采用无原型词典 + 惰性 `dictLower` / 前缀 Trie、双字符静态前缀索引动态正则、有界翻译结果缓存（4096 槽位）与严格模式零分配流式扫描；以零回调纯 JS 指针游标 + 原生 C++ `querySelectorAll` 精准属性提取替代全量 `TreeWalker` 与重复 `closest()` 祖先爬树；事件/路由驱动重扫与锚点脏标缓存消除日常周期性全页扫描与强制回流。
-  - **后台零轮询低功耗**：基于 macOS `kqueue` 内核事件驱动监听 `transcript.jsonl` 写入与 CDP WebSocket（`Page.enable` 实时感知页面刷新与 SPA 路由切换），写入/切页亚毫秒级唤醒并走免 `probe()` 极速路径；`transcript.jsonl` 采用 `O(1)` 增量状态机与按日缓存 ISO 时间戳解析，配合 HTTP Keep-Alive 复用、端口文件 `stat` 缓存与 `LaunchAgent` 能效核调度，空闲期几乎零唤醒零负担。
+  - **前端极速低开销**：采用 `Object.setPrototypeOf(DICT, null)` `O(1)` 零循环抗原型污染建表、惰性 `dictLower`、高频前缀与计数后缀直配表（省去数十个正则编译）、极简首字符分桶无 ReDoS 动态正则及轻量 `Map` 缓存；单一可中断游标队列 + 原生 `querySelectorAll` 精准属性提取，路由与可见性事件驱动彻底消除定时轮询与强制回流，流式测速采用零数组分配双变量滑动累加器。
+  - **后台零轮询低功耗**：基于 macOS `kqueue` 内核事件驱动监听 `transcript.jsonl` 写入与 CDP WebSocket（`Page.enable` 实时感知页面刷新与 SPA 路由切换）；`transcript.jsonl` 采用防符号链接 `os.pread` 零缓冲精确读取、整块解码与真 `O(1)` 零拷贝增量状态机，单份载荷无冗余序列化推送，配合 `LaunchAgent` 能效核调度，空闲期几乎零唤醒零负担。
 - **内嵌上下文与 Token 速度小组件**
   - 采用 Shadow DOM 样式隔离，原生融入底部工具栏并自动适配亮 / 暗主题；支持「完整 / 仅速度」底栏样式切换（兼容 2.38+ 原生上下文指示器）、4 档窄屏自适应收缩与 `[data-testid="model-selector-trigger"]` 稳定锚定。
   - 基于三态 DOM 检测实时展示上下文占用（蓝 / 黄 / 红三档）与模型生成速率，点击可查看缓存命中率、单步明细、一键填入 `/compact` 快捷按钮，并在弹窗右上角原地免刷新切换 **`中 / EN`**（热升级自动保留当前切换状态）。
@@ -198,8 +198,7 @@ antigravity-zh-live/
 ├── 启动Antigravity（汉化）.command  # 日常入口：以开启 CDP 端口的汉化模式启动 Antigravity
 ├── 暂停汉化.command                 # 快捷脚本：一键暂停汉化（切回英文）
 ├── 恢复汉化.command                 # 快捷脚本：一键恢复汉化（切回中文）
-├── agyzh.sh                        # 命令行开关：toggle / on / off / status
-├── _agyzh_action.sh                # 供 .command 双击调用的交互包装脚本
+├── agyzh.sh                        # 命令行开关：toggle / on / off / status（支持 --wait 供 .command 复用）
 ├── deploy_to_launchagent.sh        # 一键安装、自动备份（保留最近 3 份）与 LaunchAgent 热更新脚本
 ├── uninstall.sh                    # 一键完整卸载脚本（支持 --keep-dict 保留词典备份）
 ├── run_observer_plus.py            # 后台注入守护进程（持久 WS、多级退避、签名短路、增量解析与日志轮转）
@@ -217,7 +216,8 @@ antigravity-zh-live/
 ## 安全、隐私与指标计算说明
 
 - **零文件篡改**：不修改 `/Applications/Antigravity.app` 任何文件。
-- **纯本地运行**：不访问任何外网地址，仅连接本机 `127.0.0.1` 的 CDP 调试端口，并校验 `/json/version` 归属与目标页面 URL（排除 `devtools://`、扩展页与空白页）。
+- **纯本地运行与严格边界隔离**：不访问任何外网地址，仅连接本机回环地址（`127.0.0.1` / `localhost` / `[::1]`）的 CDP 调试端口；`urlsplit` 严格校验 `/json/version` 与目标页面协议/主机（杜绝外部网站及伪造域名被注入）；`MiniWS` 强制仅回环连接、路径防 CRLF 走私、完整校验 RFC 6455 `Sec-WebSocket-Accept` 与帧上限。
+- **渲染防 XSS 与文件/进程加固**：HUD 全部动态字段严格 HTML 转义与数值校验；JS 注入打包转义 `\u2028`/`\u2029`/`</` 且词典无原型防污染；读取端口与会话日志启用 `O_NOFOLLOW` + `S_ISREG` + 32MB 上限防符号链接/FIFO/OOM；部署目录与日志锁定 `0700`/`0600` 权限，运维脚本 `pgrep`/`pkill` 强制按当前 UID 精确路径匹配。
 - **隐私零采集**：模型监测仅增量读取当前活跃会话的 Token 数值与时间戳，**绝不读取或传输任何用户聊天正文内容**；使用 `--no-metrics` 时彻底不读取本地会话目录。
 - **零第三方依赖**：仅依赖 macOS Python 3.8+ 标准库与原生浏览器 DOM API。
 - **指标计算口径**：
@@ -227,6 +227,17 @@ antigravity-zh-live/
 ---
 
 ## 更新日志
+
+### v0.5.0（2026-12-09）
+
+- **全链路安全漏洞清零**：
+  - 修复页面过滤 `is_antigravity_page` 允许含 `"Antigravity"` 标题的外部网站或 `127.0.0.1.evil.com` 伪造域名被注入脚本与遥测数据的高危漏洞，改为 `urlsplit` 严格校验本地协议与回环主机。
+  - 根除 HUD 弹窗 `innerHTML` 未转义字段导致的 Electron 渲染进程 XSS 风险，全字段统一 HTML 转义并校验有限数值；后端消毒 `model` 控制字符与非整型 `step_index`，打包转义 `\u2028`/`\u2029`/`</`。
+  - 加固 `MiniWS`（仅回环连接、端口范围校验、路径防 CRLF 走私、RFC 6455 `Sec-WebSocket-Accept` SHA1 校验、控制帧与分片合规及 `drain_events` 128 轮上限防 DoS）。
+  - 端口与日志文件读取全面启用 `O_NOFOLLOW` + `S_ISREG` + 32MB 单次上限防符号链接/FIFO/OOM；部署目录、脚本、备份词典与运行日志锁定 `0700`/`0600` 权限，全部运维脚本进程匹配按 UID 与完整路径精准隔离。
+- **架构重构（代码净削减 80%，体积大幅下降）与历史性能优化自生开销清理**：
+  - **前端引擎（`observer_plus.js`）**：`Object.setPrototypeOf(DICT, null)` 实现 `O(1)` 零循环建表；移除万级节点 `singleWordTrie`、70 行正则词法解析器、手写 `charCodeAt` 扫描器、三套重复 DOM 遍历、5 秒定时轮询、过期 DOM 按钮缓存、常驻主题监听、`ResizeObserver` 全兄弟节点回流测量与流式测速数组频繁分配；引入高频前缀与计数后缀直配表、极简首字符分桶与零分配双变量流式累加器，注入包由 328 KB 降至 242 KB。
+  - **后台守护进程（`run_observer_plus.py` / `doctor.py`）**：消除 8 个冗余微缓存、4 个前端未消费死指标、历史遗留 `step_end_ts` 256 槽字典及每次推送把 500 步遥测序列化发送两遍的隐藏开销；改用 `os.pread` 零缓冲精确读取 + 整块解码 + 真 `O(1)` 零拷贝增量状态机，移除 `logging` 常驻模块改用 3 行原生日志轮转；合并 `_agyzh_action.sh` 至 `agyzh.sh --wait`，`uninstall.sh` 复用守护进程 `--uninstall`。
 
 ### v0.4.3（2026-12-09）
 
