@@ -100,8 +100,8 @@ const body = new N(1, 'BODY'), sp = new N(1, 'P'), s0 = new N(3, '', 'Show '), s
 [s0, s1, s2].forEach(c => sp.appendChild(c)); body.appendChild(sp);
 const slug = new N(1, 'SPAN'); [new N(3, '', 'com'), new N(3, '', 'pact')].forEach(c => slug.appendChild(c)); body.appendChild(slug);
 const btn = new N(1, 'BUTTON'); btn.setAttribute('aria-label', 'Stop generating'); body.appendChild(btn);
-const tn = new N(3, '', 'Settings'), qn = new N(3, '', 'Your quota for Gemini 4 resets 2h 15m.'), fn = new N(3, '', '3 files changed'), dn = new N(3, '', '2h 15m'), sn = new N(3, '', 'Run commands in sandbox; ask before sensitive operations.');
-for (const n of [tn, qn, fn, dn, sn]) { const e = new N(1, 'SPAN'); e.appendChild(n); body.appendChild(e); }
+const tn = new N(3, '', 'Settings'), qn = new N(3, '', 'Your quota for Gemini 4 resets 2h 15m.'), fn = new N(3, '', '3 files changed'), dn = new N(3, '', '2h 15m'), sn = new N(3, '', 'Run commands in sandbox; ask before sensitive operations.'), rn = new N(3, '', 'Ran command: Unit test execution (`npm test`)'), mn = new N(3, '', '3 models selected'), zn = new N(3, '', 'Snoozed "Daily check"');
+for (const n of [tn, qn, fn, dn, sn, rn, mn, zn]) { const e = new N(1, 'SPAN'); e.appendChild(n); body.appendChild(e); }
 const _obs = [], ids = Object.create(null); window.MutationObserver = class { constructor(cb) { this._cb = cb; _obs.push(this); } observe() {} disconnect() {} takeRecords() { return []; } };
 const mBtn = new N(1, 'BUTTON'); mBtn.setAttribute('data-testid', 'model-selector-trigger'); const mRow = new N(1, 'DIV'); mRow.appendChild(mBtn); mRow.appendChild(new N(1, 'SPAN')); body.appendChild(mRow); mRow.insertBefore = n => mRow.appendChild(n);
 const mk = t => { const n = new N(1, t.toUpperCase()); n.addEventListener = (ev, fn) => ((n._ev ||= {})[ev] = fn); n.attachShadow = () => ({ set innerHTML(_) { for (const id of ['w','p','pb','c','rs','rg','ct','md','sd','st']) ids[id] = mk('div'); }, getElementById: id => ids[id] || null }); return n; };
@@ -112,6 +112,7 @@ const eq = (n, a, b) => { if (a !== b) throw new Error(n + ': ' + JSON.stringify
 eq('拆句初始', s0.nodeValue, '显示更早的 3 个步骤'); s1.nodeValue = '4'; _obs[0]._cb([{ type: 'characterData', target: s1 }]); eq('拆句数字更新', s0.nodeValue, '显示更早的 4 个步骤');
 eq('纯小写命令保护', slug.textContent, 'compact'); eq('按钮属性翻译', btn.getAttribute('aria-label'), '停止生成');
 eq('配额直配', qn.nodeValue, '你的 Gemini 4 配额将在 2 小时 15 分钟 后重置。'); eq('计数后缀', fn.nodeValue, '更改了 3 个文件'); eq('复合时长', dn.nodeValue, '2小时15分'); eq('权限说明翻译', sn.nodeValue, '在沙箱中运行命令；敏感操作前询问。');
+eq('带摘要命令', rn.nodeValue, '已运行命令：Unit test execution (`npm test`)'); eq('多模型选中', mn.nodeValue, '已选择 3 个模型'); eq('延后提示', zn.nodeValue, '已延后「Daily check」');
 btn.removeAttribute('aria-label'); _obs[0]._cb([{ type: 'attributes', target: btn }]); tn.nodeValue = 'Custom Label'; window.__agy_zh_enabled = false;
 eq('已删属性不复活', btn.getAttribute('aria-label'), null); eq('已改文本不覆写', tn.nodeValue, 'Custom Label');
 window.__agy_update_metrics({ targetConvId: '11111111-2222-3333-4444-555555555555', primary: { convId: '11111111-2222-3333-4444-555555555555', modelName: '<img src=x onerror=alert(1)>', contextLimit: 100000, contextTokens: 60000, inputTokens: 10000, cacheTokens: 50000, lastOutputTokens: 200, lastTps: 50, avgTps: 50, lastTurnAvgTps: 50, lastTurnOutputTokens: 200, lastTurnSteps: 1, lastTurnDurationSec: 4, totalOutputTokens: 200, modelSteps: 1, updatedAt: 1, recentSteps: [{ step: 1, label: '<b>R1</b>', kind: '"><svg/onload=1>', ctx: 60000, out: 200, dt: 4, tps: 50 }] } });
@@ -131,6 +132,8 @@ availW = 120; pushM(4); eq('较窄优先完整TPS', host.style.display, 'inline-
 availW = 70; pushM(5); eq('窄屏保留精简TPS', host.style.display, 'inline-flex'); eq('窄屏隐藏圆环', ids.rs.style.display, 'none'); eq('窄屏精简TPS', ids.st.textContent, '50 t/s');
 availW = 24; pushM(6); eq('极窄放不下自动隐藏', host.style.display, 'none');
 availW = 320; pushM(7); eq('拉宽后自动恢复', host.style.display, 'inline-flex'); eq('拉宽恢复圆环', ids.rs.style.display, ''); eq('拉宽恢复完整速度', ids.st.textContent, '上次平均 50 tok/s');
+mBtn.setAttribute('data-context-window', '1M'); pushM(8); eq('动态上下文窗口1M', ids.ct.textContent, '60.0K / 1M (6.0%)');
+mBtn.removeAttribute('data-context-window'); pushM(9); eq('移除动态窗口回退', ids.ct.textContent, '60.0K / 100.0K (60.0%)');
 """
     with tempfile.TemporaryDirectory() as td:
         fp = Path(td) / "reg.js"; fp.write_text(reg_js.replace("%%BUNDLE%%", bundle), encoding="utf-8")

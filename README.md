@@ -1,4 +1,4 @@
-# Antigravity 实时汉化工具 v0.5.1（适配 Antigravity 2.39.0）
+# Antigravity 实时汉化工具 v0.5.2（适配 Antigravity 2.40.0）
 
 轻量、安全、非侵入式的 Antigravity 界面实时汉化方案。不修改 Antigravity 任何安装文件，纯本地运行，仅通过本机 `127.0.0.1` CDP 调试接口注入 DOM 翻译脚本。
 
@@ -8,7 +8,7 @@
 
 ## 快速安装（macOS）
 
-> **环境要求**：macOS、Antigravity 2.34+（当前已适配至 **2.39.0**）、Python 3.8+（系统自带 `/usr/bin/python3` 即可，纯标准库实现，**无需任何 `pip` 或 `npm` 依赖**）。
+> **环境要求**：macOS、Antigravity 2.34+（当前已适配至 **2.40.0**）、Python 3.8+（系统自带 `/usr/bin/python3` 即可，纯标准库实现，**无需任何 `pip` 或 `npm` 依赖**）。
 
 ### 1. 获取项目代码
 
@@ -42,13 +42,13 @@ bash deploy_to_launchagent.sh
 
 - **非侵入式实时汉化**
   - 不修改 `/Applications/Antigravity.app` 任何文件，升级客户端无需重新打补丁。
-  - 内置 **3360+ 条**适配 Antigravity 2.39.0 的精选词典，支持空白归一化、大小写兜底、高频前缀与计数后缀直配、首字符索引动态正则、短语逐词翻译及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
+  - 内置 **3500+ 条**适配 Antigravity 2.40.0 的精选词典，支持空白归一化、大小写兜底、高频前缀与计数后缀直配、首字符索引动态正则、短语逐词翻译及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
   - 严格防误翻：纯 JS DOM 游标子树剪枝 + 祖先链保护，彻底跳过代码块、输入框、SVG、路径与 URL，对短词与纯小写斜杠命令启用防拆句保护，严格杜绝中英混杂。
 - **轻量化与低系统占用**
   - **前端极速低开销**：采用 `Object.setPrototypeOf(DICT, null)` `O(1)` 零循环抗原型污染建表、惰性 `dictLower`、高频前缀与计数后缀直配表、首字符分桶无 ReDoS 动态正则及有界 `Map` 缓存；单一可中断游标队列（单帧 `12ms` 预算）+ 原生 `querySelectorAll` 精准属性提取，路由与可见性事件驱动彻底消除定时轮询，流式测速采用零数组分配双变量滑动累加器。
   - **后台零轮询低功耗**：基于 macOS `kqueue` 内核事件驱动监听 `transcript.jsonl` 写入与 CDP WebSocket（`Page.enable` 实时感知页面刷新与 SPA 路由切换）；`transcript.jsonl` 采用防符号链接 `os.pread` 零缓冲精确读取、整块解码与真 `O(1)` 零拷贝增量状态机，单份载荷无冗余序列化推送，配合 `LaunchAgent` 能效核调度，空闲期几乎零唤醒零负担。
 - **内嵌上下文与 Token 速度小组件**
-  - 采用 Shadow DOM 样式隔离，原生融入底部工具栏并自动适配亮 / 暗主题；支持「完整 / TPS」底栏样式切换（兼容 2.38+ 原生上下文指示器）、窄屏真实可用空间自适应（优先保留 TPS，无法完整显示时自动隐藏杜绝截断）与 `[data-testid="model-selector-trigger"]` 稳定锚定。
+  - 采用 Shadow DOM 样式隔离，原生融入底部工具栏并自动适配亮 / 暗主题；支持「完整 / TPS」底栏样式切换（兼容 2.38+ 原生上下文指示器）、自动同步 2.40+ 模型动态上下文窗口档位（`data-context-window`）、窄屏真实可用空间自适应（优先保留 TPS，无法完整显示时自动隐藏杜绝截断）与 `[data-testid="model-selector-trigger"]` 稳定锚定。
   - 基于三态 DOM 检测实时展示上下文占用（蓝 / 黄 / 红三档）与模型生成速率，点击可查看缓存命中率、单步明细、一键填入 `/compact` 快捷按钮，并在弹窗右上角原地免刷新切换 **`中 / EN`**（热升级自动保留当前切换状态）。
 - **免重启热升级与运维工具**
   - 修改 `dict.json` 或 `observer_plus.js` 后，执行部署脚本即可自动备份并在运行中的窗口热替换，**无需重启 Antigravity**；运行日志自动按大小轮转。
@@ -203,7 +203,7 @@ antigravity-zh-live/
 ├── uninstall.sh                    # 一键完整卸载脚本（支持 --keep-dict 保留词典备份）
 ├── run_observer_plus.py            # 后台注入守护进程（kqueue 事件驱动、持久 WS、签名短路、O(1) 增量解析与日志轮转）
 ├── observer_plus.js                # DOM 翻译引擎与 Shadow DOM 上下文/Token 小组件
-├── dict.json                       # 汉化词典（适配 Antigravity 2.39.0，3360+ 条）
+├── dict.json                       # 汉化词典（适配 Antigravity 2.40.0，3500+ 条）
 ├── doctor.py                       # 只读健康诊断工具（同时提供 MiniWS 与页面过滤供注入器复用）
 ├── check_project.py                # 词典质量、版本一致性、安全边界、增量解析与 JS 注入包回归自检工具
 ├── .gitignore                      # Git 忽略规则（排除系统临时文件、运行状态与日志）
@@ -221,7 +221,7 @@ antigravity-zh-live/
 - **隐私零采集**：模型监测仅增量读取当前活跃会话的 Token 数值与时间戳，**绝不读取或传输任何用户聊天正文内容**；使用 `--no-metrics` 时彻底不读取本地会话目录。
 - **零第三方依赖**：仅依赖 macOS Python 3.8+ 标准库与原生浏览器 DOM API。
 - **指标计算口径**：
-  - **上下文窗口占用**：`input_tokens`（新增输入）+ `cache_read_tokens`（缓存命中），二者经实测互斥无重复；自动基准默认 `Claude / Opus / Sonnet / Haiku` 为 `200K`、`Flash` 为 `256K`、`GPT` 为 `272K`、`Neon` 为 `512K`，其余 `1M`（可在弹窗手动覆盖）。
+  - **上下文窗口占用**：`input_tokens`（新增输入）+ `cache_read_tokens`（缓存命中），二者经实测互斥无重复；自动基准优先同步模型选择器当前选中的动态上下文窗口（`data-context-window`），未指定时默认 `Claude / Opus / Sonnet / Haiku` 为 `200K`、`Flash` 为 `256K`、`GPT` 为 `272K`、`Neon` 为 `512K`，其余 `1M`（可在弹窗手动覆盖）。
   - **速度指标**：流式输出期基于主对话区 DOM 增量字符实时估算（自动排除输入框与弹窗）；完成后主值展示**模型生成均速**（纯模型生成耗时），鼠标悬停可查看**含工具全程均速**。
 
 ---
@@ -229,6 +229,12 @@ antigravity-zh-live/
 ## 更新日志
 
 > 本更新日志仅保留 **v0.4.0 及以后** 的引擎与程序变更记录（不含词典增量更新）；更早的历史版本可在 [Releases](https://github.com/bamurengh/antigravity-zh-live/releases) 中查看。
+
+### v0.5.2（2026-12-14）
+
+- **适配 Antigravity 2.40.0 动态上下文窗口与新增动态文案（`observer_plus.js`）**：
+  - 小组件「自动」窗口基准新增解析模型选择器 `data-context-window` 属性，并监听属性变更实时刷新底栏与弹窗，确保在支持多上下文窗口切换的模型（如 200K / 1M）中与原生上下文指示器保持一致；手动固定基准仍优先尊重用户选择。
+  - 扩展前端高频动态模板规则，支持 2.40.0 带工具摘要的 `Ran command: <summary> (\`<cmd>\`)`、只读态模型选择器 `Model:`、多模型选中计数、模式态、延后提示、快捷键录制及环境切换等动态文案，并在 `check_project.py` 中补齐对应自动化回归用例。
 
 ### v0.5.1（2026-12-10）
 

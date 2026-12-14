@@ -10,7 +10,7 @@
   window.__agy_zh_injected = true;
   if (!DICT || typeof DICT !== 'object') { window.__agy_zh_injected = false; return; }
 
-  const ENGINE_VERSION = '0.5.1', CFG = %%CFG%%, INIT_ZH = CFG.initZh !== false, INIT_HUD = CFG.initHud !== false;
+  const ENGINE_VERSION = '0.5.2', CFG = %%CFG%%, INIT_ZH = CFG.initZh !== false, INIT_HUD = CFG.initHud !== false;
   const LIMITS = CFG.limits || { rules: [], defaultLimit: 1000000, presets: [0, 1000000, 512000, 272000, 256000, 200000] };
   const dict = Object.setPrototypeOf(DICT, null), dictCount = CFG.count || 0;
   let dictLower = null;
@@ -46,9 +46,14 @@
     'Cost summary: ': '费用摘要：$', 'Failed to save settings: ': '保存设置失败：$', 'Failed to save project settings: ': '保存项目设置失败：$', 'Failed to load instances: ': '加载实例失败：$',
     'Account this MCP server uses: ': '此 MCP 服务器使用的账号：$', 'Open Subagent: ': '打开子智能体：$', 'Invoked subagent: ': '已调用子智能体：$', 'Agent finished: ': '智能体已完成：$',
     'Remove context from ': '移除上下文：$', 'The browser blocked the download of ': '浏览器已拦截 $ 的下载', 'Last used ': '上次使用：~', 'Saved Gemini API key ending in ': '已保存尾号为 $ 的 Gemini API 密钥',
+    'Delete side question: ': '删除侧边问题：$', 'Edit comment: ': '编辑批注：$', 'Fix with Agent: ': '使用智能体修复：$', 'Add network secret: ': '添加网络密钥：$', 'Add environment variable: ': '添加环境变量：$',
+    'Retry loading sign-in for ': '重试加载 $ 的登录', 'Back to modes, choose model for ': '返回模式列表，为 @ 选择模型',
     'Your plan: ': t => (s => s ? `你的套餐：${s} · 试用版` : `你的套餐：${t}`)(stripEnd(t, ' · Trial')),
     'Select model, current: ': t => (s => s ? `选择模型，当前：${s}（适用于 /btw 及本轮之后发送的消息）` : `选择模型，当前：${t}`)(stripEnd(t, '. Applies to /btw and messages sent after this turn')),
-    'Media (': t => (s => s && `媒体 (${s})`)(stripEnd(t, ')')), 'Ran command: `': t => t.endsWith('`') ? `已运行命令：\`${t}` : null,
+    'Model: ': t => (s => s ? `模型：${s}（适用于 /btw 及本轮之后发送的消息）` : (notSent(t) ? `模型：${t}` : null))(stripEnd(t, '. Applies to /btw and messages sent after this turn')),
+    'Mode: ': t => notSent(t) ? `模式：${lookup(t)}` : null,
+    'Media (': t => (s => s && `媒体 (${s})`)(stripEnd(t, ')')), 'Ran command: ': t => ((t.startsWith('`') && t.endsWith('`')) || /\(`[^`]+`\)$/.test(t)) ? `已运行命令：${t}` : null,
+    'Snoozed "': t => t.endsWith('"') && t.length > 1 ? `已延后「${t.slice(0, -1)}」` : null,
     'Creating ': t => (t.endsWith('…') || t.endsWith('...')) ? `正在创建 ${t.replace(/(?:…|\.\.\.)$/, '')}…` : null,
     'Updated ': t => /^\d+:\d+$/.test(t) ? '更新于 ' + t : null, 'Comment (': t => /^\d+\)$/.test(t) ? '批注 (' + t : null, 'See all (': t => /^\d+\)$/.test(t) ? '查看全部 (' + t : null,
     'Task "': t => /^[^"]+"$/.test(t) ? `任务「${t.slice(0, -1)}」` : null, 'Start Best-of-': t => /^\d+$/.test(t) ? '开始 Best-of-' + t : null,
@@ -62,6 +67,7 @@
     ['Search for "', '" in the Marketplace', '在插件市场中搜索「$」'], ['Reset ', ' to default', '将 @ 重置为默认'],
     ['Changes take effect after restarting ', '.', '重启 $ 后更改生效。'], ["Your plan's baseline quota will refresh on ", '.', '你的套餐基础配额将于 $ 刷新。'],
     ['Controls permissions for ', ' conversations.', '控制@对话的权限。'], ['Configure what the agent can do in local and ', ' conversations.', '配置智能体在本地和@对话中可执行的操作。'],
+    ['Recording shortcut for ', '. Press keys to bind, Enter to save, Escape to cancel.', '正在为「@」录制快捷键。按下按键以绑定，按 Enter 保存，按 Escape 取消。'], ['Switch environment (', ')', '切换环境（@）'],
     ['Permanently delete your ', ' conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.', '永久删除你的@对话、项目、定时任务、已连接插件和设置。桌面应用和你的 Google 账号中的数据不受影响。'],
   ]) PREF[k] = t => { const s = stripEnd(t, suf); return s ? tpl.replace(/[$@]/, o => o === '@' ? lookup(s) : s) : null; };
   for (const [k, tpl] of Object.entries({ 'Editing ': '正在编辑 $', 'Reading ': '正在读取 $', 'Listing ': '正在列出 $', 'Explored ': '已探索 $', 'Move to ': '移动到 $', 'Remove from ': '从 $ 移除', 'Adding ': '正在添加 $', 'Enabling ': '正在启用 $', 'Applied ': '已应用 $' })) PREF[k] = t => notSent(t) ? tpl.replace('$', t) : null;
@@ -73,7 +79,7 @@
     'active conversation': '$ 个活跃对话', 'active conversations': '$ 个活跃对话', 'archived conversation': '$ 个已归档对话', 'archived conversations': '$ 个已归档对话',
     comment: '$ 条批注', comments: '$ 条批注', 'hidden host': '$ 个隐藏主机', 'hidden hosts': '$ 个隐藏主机',
     'MCP server failed to start': '$ 个 MCP 服务器启动失败', 'MCP servers failed to start': '$ 个 MCP 服务器启动失败',
-    Draft: '$ 份草稿', Drafts: '$ 份草稿', 'File With Changes': '$ 个已更改文件', 'Files With Changes': '$ 个已更改文件',
+    Draft: '$ 份草稿', Drafts: '$ 份草稿', 'File With Changes': '$ 个已更改文件', 'Files With Changes': '$ 个已更改文件', 'models selected': '已选择 $ 个模型',
   });
   const VERB = { Thought: '思考了', Thinking: '正在思考', Worked: '工作了', Running: '已运行' }, NO_KIND = { plugins: '插件', apps: '应用', 'MCP servers': 'MCP 服务器' };
   const PATTERNS = [
@@ -268,8 +274,9 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fTok = n => (n == null || !Number.isFinite(+n)) ? '-' : (+n >= 1e6 ? (+n / 1e6).toFixed(+n % 1e6 ? 2 : 0) + 'M' : (+n >= 1e3 ? (+n / 1e3).toFixed(1) + 'K' : String(Math.round(+n))));
   const fNum = n => (n == null || !Number.isFinite(+n)) ? '-' : String(Math.round(+n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const hud = { on: INIT_HUD, host: null, wrap: null, e: null, pl: null, rid: undefined, exp: false, sExp: false, cap: 0, sty: 'full', anc: null, row: null, bar: null, ro: null, obsW: 0, mode: '', fitSig: '', rRaf: 0, sT: null, dT: null, lens: new WeakMap(), winT0: 0, winTok: 0, lastAt: 0, ema: null, live: null, wk: false, pk: '', ls: [], op: null, or: null };
-  const ROUTE_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i, PERM_RE = /while the agent is running|智能体运行期间/i, MODEL_RE = /^(Select model|Select a model|Change model|Model Selection|选择模型|切换模型)/i;
+  const hud = { on: INIT_HUD, host: null, wrap: null, e: null, pl: null, rid: undefined, exp: false, sExp: false, cap: 0, cw: 0, sty: 'full', anc: null, row: null, bar: null, ro: null, obsW: 0, mode: '', fitSig: '', rRaf: 0, sT: null, dT: null, lens: new WeakMap(), winT0: 0, winTok: 0, lastAt: 0, ema: null, live: null, wk: false, pk: '', ls: [], op: null, or: null };
+  const ROUTE_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i, PERM_RE = /while the agent is running|智能体运行期间/i, MODEL_RE = /^(Select model|Select a model|Change model|Model Selection|Model:|选择模型|切换模型|模型：)/i;
+  const parseCtxW = s => { const m = /^\s*(\d+(?:\.\d+)?)\s*([kKmM])?\s*$/.exec(String(s || '')); if (!m) return 0; const n = +m[1] * (m[2] ? (m[2].toLowerCase() === 'm' ? 1e6 : 1e3) : 1); return Number.isFinite(n) && n >= 10000 && n <= 1e8 ? Math.round(n) : 0; };
   const SKIP_HUD = '#__agy_metrics_host,aside,nav,[role="dialog"],[role="menu"],[role="listbox"],[data-sidebar-row-id]';
   const clrStream = () => { hud.winT0 = hud.winTok = hud.lastAt = 0; hud.live = hud.ema = null; hud.wk = false; };
   const syncRid = () => { const r = ROUTE_RE.exec(String(location.pathname || ''))?.[1].toLowerCase() ?? null; if (r === hud.rid) return false; hud.rid = r; clrStream(); return true; };
@@ -378,7 +385,8 @@
     if (dark === null) { try { const cm = (typeof getComputedStyle === 'function' ? getComputedStyle(document.body).backgroundColor : '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/); dark = cm ? 0.299 * +cm[1] + 0.587 * +cm[2] + 0.114 * +cm[3] < 140 : true; } catch { dark = true; } }
     hud.wrap.classList.toggle('light', !dark); hud.wrap.classList.toggle('exp', hud.exp); syncRid();
     const m = pickConv(), ancN = (hud.anc?.isConnected ? (hud.anc.textContent || '').replace(/\s+/g, ' ').trim() : '') || '新对话';
-    const lim = hud.cap > 0 ? hud.cap : (m?.contextLimit || (LIMITS.rules || []).find(([k]) => ancN.toLowerCase().includes(k))?.[1] || LIMITS.defaultLimit || 1000000);
+    const domLim = hud.anc?.isConnected ? parseCtxW(hud.anc.getAttribute?.('data-context-window')) : 0; hud.cw = domLim;
+    const lim = hud.cap > 0 ? hud.cap : (domLim || m?.contextLimit || (LIMITS.rules || []).find(([k]) => ancN.toLowerCase().includes(k))?.[1] || LIMITS.defaultLimit || 1000000);
     const ctx = m ? (+m.contextTokens || 0) : 0, pct = lim > 0 ? Math.min(100, 100 * ctx / lim) : 0;
     const wk = isWk(m); hud.wk = wk; try { window.__agy_hud_working = wk; } catch {}
     if (wk) startS(); else if (hud.live !== null) clrStream();
@@ -409,7 +417,7 @@
       return true;
     };
     const canMeas = !!(hud.row?.clientWidth > 0 && hud.host.getBoundingClientRect && e.c?.getBoundingClientRect);
-    const obsW = Math.round(hud.bar?.clientWidth || hud.row?.clientWidth || 0), fitSig = `${hud.sty}|${+wk}|${m ? 1 : 0}|${idle != null ? 1 : 0}`;
+    const obsW = Math.round(hud.bar?.clientWidth || hud.row?.clientWidth || 0), fitSig = `${hud.sty}|${+wk}|${m ? 1 : 0}|${idle != null ? 1 : 0}|${lim}`;
     let needFit = !!refit || obsW !== hud.obsW || fitSig !== hud.fitSig || !hud.mode || (hud.mode !== 'hidden' && !modes.includes(hud.mode));
     if (!canMeas) {
       hud.host.style.display = 'inline-flex'; hud.wrap.style.display = 'inline-flex';
@@ -434,7 +442,7 @@
 
     if (!hud.exp) { hud.sExp = false; hud.pk = ''; return; }
     posPop();
-    const nat = !!document.querySelector('[data-testid="context-usage-indicator"]'), pk = `${+dark}|${+zhOn}|${hud.cap}|${hud.sty}|${+nat}|${+wk}|${+hud.sExp}|${m?.convId || ''}|${m?.updatedAt || 0}|${ctx}`;
+    const nat = !!document.querySelector('[data-testid="context-usage-indicator"]'), pk = `${+dark}|${+zhOn}|${hud.cap}|${lim}|${hud.sty}|${+nat}|${+wk}|${+hud.sExp}|${m?.convId || ''}|${m?.updatedAt || 0}|${ctx}`;
     if (pk === hud.pk) return; hud.pk = pk;
 
     const presets = (LIMITS.presets || [0, 1000000, 512000, 272000, 256000, 200000]).map(v => `<button type="button" class="cb${hud.cap === v ? ' on' : ''}" data-c="${+v}">${v ? esc(fTok(v)) : '自动'}</button>`).join('');
@@ -466,7 +474,7 @@
     if (hud.on) {
       let hint = false; const allow = !!(hud.host && detWork() !== 'idle'), now = allow ? Date.now() : 0;
       for (const m of muts) { if (allow && (m.type === 'characterData' || m.type === 'childList')) recStream(m, now); if (m.type !== 'characterData') hint = true; }
-      if (hint && !hud.dT) hud.dT = setTimeout(() => { hud.dT = null; if (document.hidden || !hud.on) return; if (!hud.host?.isConnected) ensureHud(); else if (!hud.sT) { const rc = syncRid(), wk = isWk(pickConv()); if (rc || wk !== hud.wk) { renderHud(); if (wk) startS(); } } }, 100);
+      if (hint && !hud.dT) hud.dT = setTimeout(() => { hud.dT = null; if (document.hidden || !hud.on) return; if (!hud.host?.isConnected) ensureHud(); else if (!hud.sT) { const rc = syncRid(), wk = isWk(pickConv()), cw = hud.anc?.isConnected ? parseCtxW(hud.anc.getAttribute?.('data-context-window')) : 0; if (rc || wk !== hud.wk || cw !== hud.cw) { renderHud(); if (wk) startS(); } } }, 100);
     }
     if (window.__agy_zh_enabled === false) return;
     const pT = tText, pA = tAttr, pQ = queue.size;
