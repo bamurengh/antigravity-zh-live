@@ -22,122 +22,264 @@
     return dictLower;
   };
 
-  const TR_ATTRS = ['placeholder', 'title', 'aria-label', 'data-tooltip'], ATTR_SEL = '[placeholder],[title],[aria-label],[data-tooltip]';
-  const PRUNE_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'SVG', 'KBD', 'SAMP']), SKIP_TAGS = new Set([...PRUNE_TAGS, 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION']);
-  const INLINE_TAGS = new Set(['P', 'DIV', 'SPAN', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LABEL', 'LI']), AMBIGUOUS = new Set(['No', 'Yes', 'On', 'Off', 'In', 'Or', 'To', 'You']);
-  const ALPHA = /[A-Za-z]/, LOWER_SLUG = /^[a-z0-9_-]+$/, UNI_SP = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/, UNI_SP_G = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;
+  const TR_ATTRS = ['placeholder', 'title', 'aria-label', 'data-tooltip'];
+  const ATTR_SEL = '[placeholder],[title],[aria-label],[data-tooltip]';
+  const PRUNE_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'SVG', 'KBD', 'SAMP']);
+  const SKIP_TAGS = new Set([...PRUNE_TAGS, 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION']);
+  const INLINE_TAGS = new Set(['P', 'DIV', 'SPAN', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LABEL', 'LI']);
+  const AMBIGUOUS = new Set(['No', 'Yes', 'On', 'Off', 'In', 'Or', 'To', 'You']);
+  const ALPHA = /[A-Za-z]/;
+  const LOWER_SLUG = /^[a-z0-9_-]+$/;
+  const UNI_SP = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/;
+  const UNI_SP_G = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g;
   const CODE_DATA = /^(?:[/*#.@~]|https?:\/\/|\d+(?:\.\d+)*$|[\w.+-]+@[\w.-]+$|[0-9a-f]{8}-[0-9a-f]{4}-|(?:function|var|let|const|import|export|class|def)\s|[\w.-]+\.(?:js|json|ts|tsx|css|md|py|html|ya?ml|toml)$|[a-z0-9_-]+\/[a-z0-9_.-]+$)/i;
-  const CODE_SYN = /[{};=<>]/, CODE_FN = /\b[a-z]+\([^)]*\)\s*\{/, CJK_SP = /([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, COMPACT_RE = /^(\d+)([smhdwy])$/;
-  const UNITS = { s: '秒', m: '分钟', h: '小时', d: '天', w: '周', y: '年', mo: '个月' }, SHORT_U = { d: '天', h: '小时', m: '分', s: '秒' };
-  const repTrim = (full, tr, rep) => full.length === tr.length ? rep : ((i => i === -1 ? full.replace(tr, rep) : full.slice(0, i) + rep + full.slice(i + tr.length))(full.indexOf(tr)));
+  const CODE_SYN = /[{};=<>]/;
+  const CODE_FN = /\b[a-z]+\([^)]*\)\s*\{/;
+  const CJK_SP = /([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g;
+  const COMPACT_RE = /^(\d+)([smhdwy])$/;
+  const UNITS = { s: '秒', m: '分钟', h: '小时', d: '天', w: '周', y: '年', mo: '个月' };
+  const SHORT_U = { d: '天', h: '小时', m: '分', s: '秒' };
+  const repTrim = (full, tr, rep) => full.length === tr.length
+    ? rep
+    : ((i => i === -1 ? full.replace(tr, rep) : full.slice(0, i) + rep + full.slice(i + tr.length))(full.indexOf(tr)));
   const lookup = w => dict[w] ?? getLower()[w.toLowerCase()] ?? w;
-  const trDur = s => String(s).replace(/\b(\d+)\s*(?:days?|d)\b/g, '$1 天').replace(/\b(\d+)\s*(?:hours?|h)\b/g, '$1 小时').replace(/\b(\d+)\s*(?:minutes?|mins?|m)\b/g, '$1 分钟').replace(/\b(\d+)\s*(?:seconds?|secs?|s)\b/g, '$1 秒').replace(/,\s*/g, ' ').trim();
+  const trDur = s => String(s)
+    .replace(/\b(\d+)\s*(?:days?|d)\b/g, '$1 天')
+    .replace(/\b(\d+)\s*(?:hours?|h)\b/g, '$1 小时')
+    .replace(/\b(\d+)\s*(?:minutes?|mins?|m)\b/g, '$1 分钟')
+    .replace(/\b(\d+)\s*(?:seconds?|secs?|s)\b/g, '$1 秒')
+    .replace(/,\s*/g, ' ')
+    .trim();
   const notSent = s => s.length <= 80 && !s.includes('\n') && !/\.(?:\s|$)/.test(s);
   const stripEnd = (t, s) => t.endsWith(s) && t.length > s.length ? t.slice(0, -s.length) : null;
 
-  // 高频前缀直配表（免编译正则）+ 计数后缀表 + 同族无 ReDoS 正则（完整保留 2.34~2.39 规则）
+  // 高频前缀直配表（免编译正则）+ 计数后缀表 + 同族无 ReDoS 正则
   const PREF = {
-    'Filter skills and rules: ': '筛选技能与规则：@', 'More actions for ': '$ 的更多操作', 'More options for ': '$ 的更多选项', 'Details for ': '$ 详情', 'Global: Installed in ': '全局：安装于 $',
-    'Available AI credits: ': '可用 AI 额度：$', 'Resets in ': '~后重置', 'Send feedback as ': '以 $ 身份发送反馈', 'Add shortcut for ': '为「@」添加快捷键',
-    'Agent permissions preset selector, current: ': '智能体权限预设选择器，当前：@', 'Select project, current: ': '选择项目，当前：@', 'Where the agent runs, current: ': '智能体运行位置，当前：@',
-    'Branch, current: ': '分支，当前：$', 'Conversation: ': '对话：$', 'Project: ': '项目：$', 'Requesting permission to ': '请求权限：$', 'Wants to run: ': '请求运行：$',
-    'Used MCP tool: ': '已使用 MCP 工具：$', 'Used tool: ': '已使用工具：$', 'Move to Group: ': '移动到分组：$', 'Forked from ': '分叉自 $', 'Pin Entire ': '置顶整个 @',
-    'Plugins in ': '@ 中的插件', 'See more in ': '在「@」中查看更多', 'See less in ': '在「@」中收起', 'Add & apply ': '添加并应用 $', 'Enable & apply ': '启用并应用 $',
-    'Cost summary: ': '费用摘要：$', 'Failed to save settings: ': '保存设置失败：$', 'Failed to save project settings: ': '保存项目设置失败：$', 'Failed to load instances: ': '加载实例失败：$',
-    'Account this MCP server uses: ': '此 MCP 服务器使用的账号：$', 'Open Subagent: ': '打开子智能体：$', 'Invoked subagent: ': '已调用子智能体：$', 'Agent finished: ': '智能体已完成：$',
-    'Remove context from ': '移除上下文：$', 'The browser blocked the download of ': '浏览器已拦截 $ 的下载', 'Last used ': '上次使用：~', 'Saved Gemini API key ending in ': '已保存尾号为 $ 的 Gemini API 密钥',
-    'Delete side question: ': '删除侧边问题：$', 'Edit comment: ': '编辑批注：$', 'Fix with Agent: ': '使用智能体修复：$', 'Add network secret: ': '添加网络密钥：$', 'Add environment variable: ': '添加环境变量：$',
-    'Retry loading sign-in for ': '重试加载 $ 的登录', 'Back to modes, choose model for ': '返回模式列表，为 @ 选择模型',
-    'Error refreshing MCP servers: ': '刷新 MCP 服务器时出错：$', 'Upload error: ': '上传错误：$', 'Waiting for your input: ': '正在等待你的输入：$',
-    'Waiting on ': '正在等待 $', 'Connected to ': '已连接到 $', "Couldn't connect to ": '无法连接到 $', 'Select model with ': '按 $ 选择模型',
-    'Signed in: ': '已登录：$', 'Sign in to ': '登录 $',
+    'Filter skills and rules: ': '筛选技能与规则：@',
+    'More actions for ': '$ 的更多操作',
+    'More options for ': '$ 的更多选项',
+    'Details for ': '$ 详情',
+    'Global: Installed in ': '全局：安装于 $',
+    'Available AI credits: ': '可用 AI 额度：$',
+    'Resets in ': '~后重置',
+    'Send feedback as ': '以 $ 身份发送反馈',
+    'Add shortcut for ': '为「@」添加快捷键',
+    'Agent permissions preset selector, current: ': '智能体权限预设选择器，当前：@',
+    'Select project, current: ': '选择项目，当前：@',
+    'Where the agent runs, current: ': '智能体运行位置，当前：@',
+    'Branch, current: ': '分支，当前：$',
+    'Conversation: ': '对话：$',
+    'Project: ': '项目：$',
+    'Requesting permission to ': '请求权限：$',
+    'Wants to run: ': '请求运行：$',
+    'Used MCP tool: ': '已使用 MCP 工具：$',
+    'Used tool: ': '已使用工具：$',
+    'Move to Group: ': '移动到分组：$',
+    'Forked from ': '分叉自 $',
+    'Pin Entire ': '置顶整个 @',
+    'Plugins in ': '@ 中的插件',
+    'See more in ': '在「@」中查看更多',
+    'See less in ': '在「@」中收起',
+    'Add & apply ': '添加并应用 $',
+    'Enable & apply ': '启用并应用 $',
+    'Cost summary: ': '费用摘要：$',
+    'Failed to save settings: ': '保存设置失败：$',
+    'Failed to save project settings: ': '保存项目设置失败：$',
+    'Failed to load instances: ': '加载实例失败：$',
+    'Account this MCP server uses: ': '此 MCP 服务器使用的账号：$',
+    'Open Subagent: ': '打开子智能体：$',
+    'Invoked subagent: ': '已调用子智能体：$',
+    'Agent finished: ': '智能体已完成：$',
+    'Remove context from ': '移除上下文：$',
+    'The browser blocked the download of ': '浏览器已拦截 $ 的下载',
+    'Last used ': '上次使用：~',
+    'Saved Gemini API key ending in ': '已保存尾号为 $ 的 Gemini API 密钥',
+    'Delete side question: ': '删除侧边问题：$',
+    'Edit comment: ': '编辑批注：$',
+    'Fix with Agent: ': '使用智能体修复：$',
+    'Add network secret: ': '添加网络密钥：$',
+    'Add environment variable: ': '添加环境变量：$',
+    'Retry loading sign-in for ': '重试加载 $ 的登录',
+    'Back to modes, choose model for ': '返回模式列表，为 @ 选择模型',
+    'Error refreshing MCP servers: ': '刷新 MCP 服务器时出错：$',
+    'Upload error: ': '上传错误：$',
+    'Waiting for your input: ': '正在等待你的输入：$',
+    'Waiting on ': '正在等待 $',
+    'Connected to ': '已连接到 $',
+    "Couldn't connect to ": '无法连接到 $',
+    'Select model with ': '按 $ 选择模型',
+    'Signed in: ': '已登录：$',
+    'Sign in to ': '登录 $',
     'Your plan: ': t => (s => s ? `你的套餐：${s} · 试用版` : `你的套餐：${t}`)(stripEnd(t, ' · Trial')),
     'Select model, current: ': t => (s => s ? `选择模型，当前：${s}（适用于 /btw 及本轮之后发送的消息）` : `选择模型，当前：${t}`)(stripEnd(t, '. Applies to /btw and messages sent after this turn')),
     'Model: ': t => (s => s ? `模型：${s}（适用于 /btw 及本轮之后发送的消息）` : (notSent(t) ? `模型：${t}` : null))(stripEnd(t, '. Applies to /btw and messages sent after this turn')),
     'Mode: ': t => notSent(t) ? `模式：${lookup(t)}` : null,
-    'Media (': t => (s => s && `媒体 (${s})`)(stripEnd(t, ')')), 'Ran command: ': t => ((t.startsWith('`') && t.endsWith('`')) || /\(`[^`]+`\)$/.test(t)) ? `已运行命令：${t}` : null,
+    'Media (': t => (s => s && `媒体 (${s})`)(stripEnd(t, ')')),
+    'Ran command: ': t => ((t.startsWith('`') && t.endsWith('`')) || /\(`[^`]+`\)$/.test(t)) ? `已运行命令：${t}` : null,
     'Snoozed "': t => t.endsWith('"') && t.length > 1 ? `已延后「${t.slice(0, -1)}」` : null,
     'Created automation "': t => t.endsWith('".') && t.length > 2 ? `已创建自动化任务「${t.slice(0, -2)}」。` : null,
     'Creating ': t => (t.endsWith('…') || t.endsWith('...')) ? `正在创建 ${t.replace(/(?:…|\.\.\.)$/, '')}…` : null,
-    'Updated ': t => /^\d+:\d+$/.test(t) ? '更新于 ' + t : null, 'Comment (': t => /^\d+\)$/.test(t) ? '批注 (' + t : null, 'See all (': t => /^\d+\)$/.test(t) ? '查看全部 (' + t : null,
-    'Show more (': t => /^\d+\)$/.test(t) ? '显示更多 (' + t : null, 'Show submitted (': t => /^\d+\)$/.test(t) ? '显示已提交 (' + t : null,
-    'Show in Sidebar (': t => /^\d+\/\d+\)$/.test(t) ? '在侧边栏显示 (' + t : null, 'Add (': t => /^\d+\)$/.test(t) ? '添加 (' + t : null,
+    'Updated ': t => /^\d+:\d+$/.test(t) ? '更新于 ' + t : null,
+    'Comment (': t => /^\d+\)$/.test(t) ? '批注 (' + t : null,
+    'See all (': t => /^\d+\)$/.test(t) ? '查看全部 (' + t : null,
+    'Show more (': t => /^\d+\)$/.test(t) ? '显示更多 (' + t : null,
+    'Show submitted (': t => /^\d+\)$/.test(t) ? '显示已提交 (' + t : null,
+    'Show in Sidebar (': t => /^\d+\/\d+\)$/.test(t) ? '在侧边栏显示 (' + t : null,
+    'Add (': t => /^\d+\)$/.test(t) ? '添加 (' + t : null,
     'Unpair ': t => /^.+ \([^)]+\)$/.test(t) ? `取消配对 ${t}` : null,
-    'Task "': t => /^[^"]+"$/.test(t) ? `任务「${t.slice(0, -1)}」` : null, 'Start Best-of-': t => /^\d+$/.test(t) ? '开始 Best-of-' + t : null,
+    'Task "': t => /^[^"]+"$/.test(t) ? `任务「${t.slice(0, -1)}」` : null,
+    'Start Best-of-': t => /^\d+$/.test(t) ? '开始 Best-of-' + t : null,
     'Nothing is running on port ': t => /^\d+$/.test(t) ? `端口 ${t} 上没有运行中的服务` : null,
     'Your quota for ': t => {
       const m = /^(.+) (?:(has been reached|will reset on (.+))\. Switch to another available model to continue|(has been reached)|resets (?:(at|on) )?(.+))\.$/.exec(t);
       if (!m) return null;
       const subj = m[1] === 'this model' ? '此模型的配额' : `你的 ${m[1]} 配额`;
-      return m[3] ? `${subj}将于 ${m[3]} 重置，请切换至其他可用模型继续。` : (m[2] ? `${subj}已用尽，请切换至其他可用模型继续。` : (m[4] ? `${subj}已用尽。` : (m[5] ? `${subj}将于 ${m[6]} 重置。` : `${subj}将在 ${trDur(m[6])} 后重置。`)));
+      return m[3] ? `${subj}将于 ${m[3]} 重置，请切换至其他可用模型继续。`
+        : (m[2] ? `${subj}已用尽，请切换至其他可用模型继续。`
+          : (m[4] ? `${subj}已用尽。`
+            : (m[5] ? `${subj}将于 ${m[6]} 重置。` : `${subj}将在 ${trDur(m[6])} 后重置。`)));
     },
   };
   for (const [k, suf, tpl] of [
-    ['Search for "', '" in the Marketplace', '在插件市场中搜索「$」'], ['Reset ', ' to default', '将 @ 重置为默认'],
-    ['Changes take effect after restarting ', '.', '重启 $ 后更改生效。'], ["Your plan's baseline quota will refresh on ", '.', '你的套餐基础配额将于 $ 刷新。'],
-    ['Controls permissions for ', ' conversations.', '控制@对话的权限。'], ['Configure what the agent can do in local and ', ' conversations.', '配置智能体在本地和@对话中可执行的操作。'],
+    ['Search for "', '" in the Marketplace', '在插件市场中搜索「$」'],
+    ['Reset ', ' to default', '将 @ 重置为默认'],
+    ['Changes take effect after restarting ', '.', '重启 $ 后更改生效。'],
+    ["Your plan's baseline quota will refresh on ", '.', '你的套餐基础配额将于 $ 刷新。'],
+    ['Controls permissions for ', ' conversations.', '控制@对话的权限。'],
+    ['Configure what the agent can do in local and ', ' conversations.', '配置智能体在本地和@对话中可执行的操作。'],
     ['Configure remote control, network secrets, environment variables, and runtime settings for your local and ', ' environments.', '为你的本地和@环境配置远程控制、网络密钥、环境变量及运行时设置。'],
-    ['Recording shortcut for ', '. Press keys to bind, Enter to save, Escape to cancel.', '正在为「@」录制快捷键。按下按键以绑定，按 Enter 保存，按 Escape 取消。'], ['Switch environment (', ')', '切换环境（@）'],
+    ['Recording shortcut for ', '. Press keys to bind, Enter to save, Escape to cancel.', '正在为「@」录制快捷键。按下按键以绑定，按 Enter 保存，按 Escape 取消。'],
+    ['Switch environment (', ')', '切换环境（@）'],
     ['Permanently delete your ', ' conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.', '永久删除你的@对话、项目、定时任务、已连接插件和设置。桌面应用和你的 Google 账号中的数据不受影响。'],
   ]) PREF[k] = t => { const s = stripEnd(t, suf); return s ? tpl.replace(/[$@]/, o => o === '@' ? lookup(s) : s) : null; };
-  for (const [k, tpl] of Object.entries({ 'Editing ': '正在编辑 $', 'Reading ': '正在读取 $', 'Listing ': '正在列出 $', 'Explored ': '已探索 $', 'Move to ': '移动到 $', 'Remove from ': '从 $ 移除', 'Adding ': '正在添加 $', 'Enabling ': '正在启用 $', 'Applied ': '已应用 $' })) PREF[k] = t => notSent(t) ? tpl.replace('$', t) : null;
-  const prefB = Object.create(null); for (const [k, v] of Object.entries(PREF)) (prefB[k.slice(0, 2)] ||= []).push([k, v]);
+  for (const [k, tpl] of Object.entries({
+    'Editing ': '正在编辑 $',
+    'Reading ': '正在读取 $',
+    'Listing ': '正在列出 $',
+    'Explored ': '已探索 $',
+    'Move to ': '移动到 $',
+    'Remove from ': '从 $ 移除',
+    'Adding ': '正在添加 $',
+    'Enabling ': '正在启用 $',
+    'Applied ': '已应用 $',
+  })) PREF[k] = t => notSent(t) ? tpl.replace('$', t) : null;
+  const prefB = Object.create(null);
+  for (const [k, v] of Object.entries(PREF)) (prefB[k.slice(0, 2)] ||= []).push([k, v]);
 
   const NUM_SUF = Object.assign(Object.create(null), {
-    'file changed': '更改了 $ 个文件', 'files changed': '更改了 $ 个文件', 'tool enabled': '已启用 $ 个工具', 'tools enabled': '已启用 $ 个工具',
-    excluded: '已排除 $ 项', 'task running': '$ 个任务运行中', 'tasks running': '$ 个任务运行中',
-    'active conversation': '$ 个活跃对话', 'active conversations': '$ 个活跃对话', 'archived conversation': '$ 个已归档对话', 'archived conversations': '$ 个已归档对话',
-    comment: '$ 条批注', comments: '$ 条批注', 'hidden host': '$ 个隐藏主机', 'hidden hosts': '$ 个隐藏主机',
-    'MCP server failed to start': '$ 个 MCP 服务器启动失败', 'MCP servers failed to start': '$ 个 MCP 服务器启动失败',
-    Draft: '$ 份草稿', Drafts: '$ 份草稿', 'File With Changes': '$ 个已更改文件', 'Files With Changes': '$ 个已更改文件', 'models selected': '已选择 $ 个模型',
-    'item selected': '已选择 $ 项', 'items selected': '已选择 $ 项', 'tool excluded': '已排除 $ 个工具', 'tools excluded': '已排除 $ 个工具',
-    image: '$ 张图片', images: '$ 张图片', cookie: '$ 个 Cookie', cookies: '$ 个 Cookie', 'lines added': '新增 $ 行', 'lines removed': '移除 $ 行',
-    'banked reset available': '$ 次储备重置可用', 'banked resets available': '$ 次储备重置可用',
-    'project invitation': '$ 个项目邀请', 'project invitations': '$ 个项目邀请', 'new team agent': '$ 个新团队智能体', 'new team agents': '$ 个新团队智能体',
+    'file changed': '更改了 $ 个文件',
+    'files changed': '更改了 $ 个文件',
+    'tool enabled': '已启用 $ 个工具',
+    'tools enabled': '已启用 $ 个工具',
+    excluded: '已排除 $ 项',
+    'task running': '$ 个任务运行中',
+    'tasks running': '$ 个任务运行中',
+    'active conversation': '$ 个活跃对话',
+    'active conversations': '$ 个活跃对话',
+    'archived conversation': '$ 个已归档对话',
+    'archived conversations': '$ 个已归档对话',
+    comment: '$ 条批注',
+    comments: '$ 条批注',
+    'hidden host': '$ 个隐藏主机',
+    'hidden hosts': '$ 个隐藏主机',
+    'MCP server failed to start': '$ 个 MCP 服务器启动失败',
+    'MCP servers failed to start': '$ 个 MCP 服务器启动失败',
+    Draft: '$ 份草稿',
+    Drafts: '$ 份草稿',
+    'File With Changes': '$ 个已更改文件',
+    'Files With Changes': '$ 个已更改文件',
+    'models selected': '已选择 $ 个模型',
+    'item selected': '已选择 $ 项',
+    'items selected': '已选择 $ 项',
+    'tool excluded': '已排除 $ 个工具',
+    'tools excluded': '已排除 $ 个工具',
+    image: '$ 张图片',
+    images: '$ 张图片',
+    cookie: '$ 个 Cookie',
+    cookies: '$ 个 Cookie',
+    'lines added': '新增 $ 行',
+    'lines removed': '移除 $ 行',
+    'banked reset available': '$ 次储备重置可用',
+    'banked resets available': '$ 次储备重置可用',
+    'project invitation': '$ 个项目邀请',
+    'project invitations': '$ 个项目邀请',
+    'new team agent': '$ 个新团队智能体',
+    'new team agents': '$ 个新团队智能体',
   });
-  const VERB = { Thought: '思考了', Thinking: '正在思考', Worked: '工作了', Running: '已运行' }, NO_KIND = { plugins: '插件', apps: '应用', 'MCP servers': 'MCP 服务器' };
+  const VERB = { Thought: '思考了', Thinking: '正在思考', Worked: '工作了', Running: '已运行' };
+  const NO_KIND = { plugins: '插件', apps: '应用', 'MCP servers': 'MCP 服务器' };
   const PATTERNS = [
     [/^You have used some of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/, m => `你已使用了部分${m[1] === 'weekly' ? '每周' : '五小时'}额度，将在 ${trDur(m[2])} 后完全刷新。`],
     [/^(Thought|Thinking|Worked|Running) for (\d+[dhms](?:\s*\d+[dhms])*)(?:\s*·\s*(.+))?$/, m => `${VERB[m[1]]} ${trDur(m[2])}${m[3] ? ' · ' + m[3] : ''}`],
-    [/^Still thinking, (\d+) seconds?$/, '仍在思考，已耗时 $1 秒'], [/^(\d+)([dhm]) (\d+)([hms])$/, m => m[1] + SHORT_U[m[2]] + m[3] + SHORT_U[m[4]]],
-    [/^(\d+)d (\d+)h (\d+)m left$/, '剩余 $1 天 $2 小时 $3 分钟'], [/^(\d+)h (\d+)m left$/, '剩余 $1 小时 $2 分钟'],
-    [/^(\d+)(s|m|h|d|w|mo) ago$/, m => m[1] + UNITS[m[2]] + '前'], [/^(\d+)mo$/, '$1个月'],
+    [/^Still thinking, (\d+) seconds?$/, '仍在思考，已耗时 $1 秒'],
+    [/^(\d+)([dhm]) (\d+)([hms])$/, m => m[1] + SHORT_U[m[2]] + m[3] + SHORT_U[m[4]]],
+    [/^(\d+)d (\d+)h (\d+)m left$/, '剩余 $1 天 $2 小时 $3 分钟'],
+    [/^(\d+)h (\d+)m left$/, '剩余 $1 小时 $2 分钟'],
+    [/^(\d+)(s|m|h|d|w|mo) ago$/, m => m[1] + UNITS[m[2]] + '前'],
+    [/^(\d+)mo$/, '$1个月'],
     [/^(\d+) (.+)$/, m => NUM_SUF[m[2]] ? NUM_SUF[m[2]].replace('$', m[1]) : (m[2].endsWith('working quietly in the background. Anything that needs your input will show up here.') && /^agents? /.test(m[2]) ? `${m[1]} 个智能体正在后台静默运行，需要你输入时将在此显示。` : null)],
-    [/^Ran (\d+) commands?$/, '运行了 $1 条命令'], [/^Explored (\d+) (tasks?|files?)$/, m => `${m[2][0] === 't' ? '探索了' : '浏览了'} ${m[1]} 个${m[2][0] === 't' ? '任务' : '文件'}`],
+    [/^Ran (\d+) commands?$/, '运行了 $1 条命令'],
+    [/^Explored (\d+) (tasks?|files?)$/, m => `${m[2][0] === 't' ? '探索了' : '浏览了'} ${m[1]} 个${m[2][0] === 't' ? '任务' : '文件'}`],
     [/^Show (\d+) (breakdowns?|earlier steps?|more subagents?|more)$/, m => m[2][0] === 'b' ? `显示 ${m[1]} 项明细` : (m[2][0] === 'e' ? `显示更早的 ${m[1]} 个步骤` : (m[2].includes('sub') ? `显示更多 ${m[1]} 个子智能体` : `显示更多 ${m[1]} 项`))],
     [/^See (\d+) more( plugins?)?$/, m => `查看更多 ${m[1]} ${m[2] ? '个插件' : '项'}`],
     [/^Context window (?:about )?(\d+(?:\.\d+)?)% full(, compacted since the last response)?$/, m => `上下文窗口已用${m[2] ? '约 ' : ' '}${m[1]}%${m[2] ? '（上次回复后已压缩）' : ''}`],
-    [/^(\d+(?:\.\d+)?)% of the context window used$/, '已使用 $1% 的上下文窗口'], [/^(\d+(?:\.\d+)?)% (used|left)$/, m => `${m[2] === 'used' ? '已使用' : '剩余'} ${m[1]}%`],
-    [/^([\d.,]+[KM]?)\s+of\s+([\d.,]+[KM]?)\s+tokens$/i, '已用 $1 / $2 tokens'], [/^Use banked reset \((\d+) left\)$/, '使用储备重置（剩余 $1 次）'],
+    [/^(\d+(?:\.\d+)?)% of the context window used$/, '已使用 $1% 的上下文窗口'],
+    [/^(\d+(?:\.\d+)?)% (used|left)$/, m => `${m[2] === 'used' ? '已使用' : '剩余'} ${m[1]}%`],
+    [/^([\d.,]+[KM]?)\s+of\s+([\d.,]+[KM]?)\s+tokens$/i, '已用 $1 / $2 tokens'],
+    [/^Use banked reset \((\d+) left\)$/, '使用储备重置（剩余 $1 次）'],
     [/^Individual quota reached\. [^\n]{1,120} Resets in (.+)\.$/, '个人配额已用尽。请升级订阅以提高额度。将在 ~1 后重置。'],
     [/^You need (.+) AI Credits to send messages\. To continue using (.+) now, purchase more AI Credits\.$/, '需要 $1 AI 额度才能发送消息。如需立即继续使用 $2，请购买更多 AI 额度。'],
     [/^Available on paid (.+) plans?\. Not included with your current plan\.$/, '仅限付费 $1 套餐使用，当前套餐未包含。'],
-    [/^(Plan, )?(\d+) of (\d+) steps done$/, m => `${m[1] ? '计划，' : ''}已完成 ${m[2]}/${m[3]} 步`], [/^(\d+)\/(\d+) steps$/, '$1/$2 步'],
+    [/^(Plan, )?(\d+) of (\d+) steps done$/, m => `${m[1] ? '计划，' : ''}已完成 ${m[2]}/${m[3]} 步`],
+    [/^(\d+)\/(\d+) steps$/, '$1/$2 步'],
     [/^(Go to turn|Turn|Step) (\d+)(?: of (\d+))?$/, m => `${m[1] === 'Go to turn' ? '跳转到第 ' : '第 '}${m[2]}${m[3] ? ' / ' + m[3] : ''} ${m[1] === 'Step' ? '步' : '轮'}`],
     [/^(No more|Load) older messages, showing (\d+) of (\d+)$/, m => `${m[1] === 'Load' ? '加载更早的消息' : '没有更早的消息了'}，已显示 ${m[2]}/${m[3]}`],
-    [/^Welcome back, (.+)\. Where should we pick up\?$/, '欢迎回来，$1。我们从哪里继续？'], [/^Welcome to (.+)!$/, '欢迎使用 $1！'], [/^Hey (.+), what should we build today\?$/, '你好 $1，今天我们来构建些什么？'], [/^(Hello, |Hey )(.+)!$/, '你好，$2！'],
-    [/^(Remove shortcut|Shortcut) (.+) for (.+)$/, m => m[1][0] === 'R' ? `移除「${lookup(m[3])}」的快捷键 ${m[2]}` : `「${lookup(m[3])}」的快捷键 ${m[2]}`], [/^Agent permissions preset: ([^,]+), (.+)$/, '智能体权限预设：@1，@2'], [/^Resume (\d+) comment drafts?$/, '继续编辑 $1 条批注草稿'],
-    [/^Compare responses from (\d+) models side-by-side to find the best result\.$/, '并排对比 $1 个模型的回复，选出最佳结果。'], [/^Waiting for command completion \(up to (\d+) seconds?\)$/, '等待命令执行完成（最多 $1 秒）'], [/^Waiting for (\d+) timers?$/, '等待 $1 个定时器'],
-    [/^Model unavailable, retrying(?: in (\d+)s)?(.*)$/, m => m[1] ? `模型暂不可用，${m[1]} 秒后重试${m[2]}` : `模型暂不可用，正在重试${m[2]}`], [/^Retrying transcription \(attempt (\d+)\)(?:…|\.\.\.)$/, '正在重试转录（第 $1 次）…'],
-    [/^(Typing|Typed) '(.+)' in Browser$/, m => `${m[1] === 'Typing' ? '正在' : '已在'}浏览器中输入 '${m[2]}'`], [/^(Generating|Generated|Generate) with (.+) \ud83c\udf4c$/, m => `${{ Generating: '正在使用 ', Generated: '已使用 ', Generate: '使用 ' }[m[1]]}${m[2]} 生成 🍌`],
-    [/^No (plugins|apps|MCP servers) found for "(.+)"\.?$/, m => `未找到与「${m[2]}」相关的${NO_KIND[m[1]]}${m[0].endsWith('.') ? '。' : ''}`], [/^No connectors match [“"](.+)[”"]$/, '没有匹配「$1」的连接器'], [/^(Unfold|Fold) lines (\d+)-(\d+)$/, m => `${m[1] === 'Fold' ? '折叠' : '展开'}第 ${m[2]}-${m[3]} 行`],
-    [/^Showing (first|latest) (\d+) (references|browser steps)$/, m => `显示${m[1] === 'first' ? '前' : '最近'} ${m[2]} 个${m[3] === 'references' ? '引用' : '浏览器步骤'}`], [/^(Turn|Tot): (\d+)\/(\d+)$/, m => `${m[1] === 'Turn' ? '本轮' : '总计'}：${m[2]}/${m[3]}`],
-    [/^(Minimum|Maximum) (length|value) is (\d+)$/, m => `${m[1] === 'Minimum' ? '最小' : '最大'}${m[2] === 'length' ? '长度' : '值'}为 ${m[3]}`], [/^Select at (least|most) (\d+) items?$/, m => `${m[1] === 'least' ? '请至少选择' : '最多只能选择'} ${m[2]} 项`],
-    [/^This ([^\s]+) overrides your global permission settings\.$/, '此@1覆盖了你的全局权限设置。'], [/^Downloads, (\d+)% complete$/, '下载中，已完成 $1%'], [/^Message queued\. (\d+) messages? in queue\.$/, '消息已排队，队列中共有 $1 条消息。'], [/^Marked (\d+) conversations? as read$/, '已将 $1 个对话标记为已读'],
-    [/^Sort and filter conversations \((\d+) active\)$/, '排序和筛选对话（已启用 $1 项）'], [/^Zoom (\d+)%, reset to fit$/, '缩放 $1%，重置为适应窗口'], [/^(Today|Yesterday) (\d+:\d+(?:\s*[AP]M)?)$/, m => `${m[1] === 'Today' ? '今天' : '昨天'} ${m[2]}`],
+    [/^Welcome back, (.+)\. Where should we pick up\?$/, '欢迎回来，$1。我们从哪里继续？'],
+    [/^Welcome to (.+)!$/, '欢迎使用 $1！'],
+    [/^Hey (.+), what should we build today\?$/, '你好 $1，今天我们来构建些什么？'],
+    [/^(Hello, |Hey )(.+)!$/, '你好，$2！'],
+    [/^(Remove shortcut|Shortcut) (.+) for (.+)$/, m => m[1][0] === 'R' ? `移除「${lookup(m[3])}」的快捷键 ${m[2]}` : `「${lookup(m[3])}」的快捷键 ${m[2]}`],
+    [/^Agent permissions preset: ([^,]+), (.+)$/, '智能体权限预设：@1，@2'],
+    [/^Resume (\d+) comment drafts?$/, '继续编辑 $1 条批注草稿'],
+    [/^Compare responses from (\d+) models side-by-side to find the best result\.$/, '并排对比 $1 个模型的回复，选出最佳结果。'],
+    [/^Waiting for command completion \(up to (\d+) seconds?\)$/, '等待命令执行完成（最多 $1 秒）'],
+    [/^Waiting for (\d+) timers?$/, '等待 $1 个定时器'],
+    [/^Model unavailable, retrying(?: in (\d+)s)?(.*)$/, m => m[1] ? `模型暂不可用，${m[1]} 秒后重试${m[2]}` : `模型暂不可用，正在重试${m[2]}`],
+    [/^Retrying transcription \(attempt (\d+)\)(?:…|\.\.\.)$/, '正在重试转录（第 $1 次）…'],
+    [/^(Typing|Typed) '(.+)' in Browser$/, m => `${m[1] === 'Typing' ? '正在' : '已在'}浏览器中输入 '${m[2]}'`],
+    [/^(Generating|Generated|Generate) with (.+) \ud83c\udf4c$/, m => `${{ Generating: '正在使用 ', Generated: '已使用 ', Generate: '使用 ' }[m[1]]}${m[2]} 生成 🍌`],
+    [/^No (plugins|apps|MCP servers) found for "(.+)"\.?$/, m => `未找到与「${m[2]}」相关的${NO_KIND[m[1]]}${m[0].endsWith('.') ? '。' : ''}`],
+    [/^No connectors match [“"](.+)[”"]$/, '没有匹配「$1」的连接器'],
+    [/^(Unfold|Fold) lines (\d+)-(\d+)$/, m => `${m[1] === 'Fold' ? '折叠' : '展开'}第 ${m[2]}-${m[3]} 行`],
+    [/^Showing (first|latest) (\d+) (references|browser steps)$/, m => `显示${m[1] === 'first' ? '前' : '最近'} ${m[2]} 个${m[3] === 'references' ? '引用' : '浏览器步骤'}`],
+    [/^(Turn|Tot): (\d+)\/(\d+)$/, m => `${m[1] === 'Turn' ? '本轮' : '总计'}：${m[2]}/${m[3]}`],
+    [/^(Minimum|Maximum) (length|value) is (\d+)$/, m => `${m[1] === 'Minimum' ? '最小' : '最大'}${m[2] === 'length' ? '长度' : '值'}为 ${m[3]}`],
+    [/^Select at (least|most) (\d+) items?$/, m => `${m[1] === 'least' ? '请至少选择' : '最多只能选择'} ${m[2]} 项`],
+    [/^This ([^\s]+) overrides your global permission settings\.$/, '此@1覆盖了你的全局权限设置。'],
+    [/^Downloads, (\d+)% complete$/, '下载中，已完成 $1%'],
+    [/^Message queued\. (\d+) messages? in queue\.$/, '消息已排队，队列中共有 $1 条消息。'],
+    [/^Marked (\d+) conversations? as read$/, '已将 $1 个对话标记为已读'],
+    [/^Sort and filter conversations \((\d+) active\)$/, '排序和筛选对话（已启用 $1 项）'],
+    [/^Zoom (\d+)%, reset to fit$/, '缩放 $1%，重置为适应窗口'],
+    [/^(Today|Yesterday) (\d+:\d+(?:\s*[AP]M)?)$/, m => `${m[1] === 'Today' ? '今天' : '昨天'} ${m[2]}`],
     [/^(No cookies found|Could not import cookies) for (.+)(\.)?$/, m => m[1][0] === 'N' ? `未在 Chrome 中找到 ${m[2].replace(/ in Chrome$/, '')} 的 Cookie。` : `无法导入 ${m[2]} 的 Cookie。`],
     [/^You have (a|\d+) conversations? in progress\. Updating will (?:cancel them and you'll need to manually restart them|interrupt (?:it|them), and (?:it|they) will automatically resume once the update completes)\.$/, m => { const n = m[1] === 'a' ? '1' : m[1]; return m[0].includes('automatically resume') ? `当前有 ${n} 个对话正在进行中。更新将中断${n === '1' ? '该' : '这些'}对话，并在更新完成后自动恢复。` : `当前有 ${n} 个对话正在进行中。更新将取消这些对话，之后需手动重启。`; }],
     [/^Message pending\. (\d+) messages? pending\. Waiting for agent to stop\.$/, '消息待发送。共有 $1 条待发送消息，正在等待智能体停止。'],
-    [/^Updated (\d+) plugins?$/, '已更新 $1 个插件'], [/^Updated (.+); paused to review changes$/, '已更新「$1」；已暂停以供审查更改'],
-    [/^Stop (\d+) selected$/, '停止所选的 $1 项'], [/^Show (\d+) more \((\d+) remaining\)$/, '再显示 $1 项（剩余 $2 项）'], [/^\+(\d+) more \(Show all\)$/, '还有 $1 项（显示全部）'],
+    [/^Updated (\d+) plugins?$/, '已更新 $1 个插件'],
+    [/^Updated (.+); paused to review changes$/, '已更新「$1」；已暂停以供审查更改'],
+    [/^Stop (\d+) selected$/, '停止所选的 $1 项'],
+    [/^Show (\d+) more \((\d+) remaining\)$/, '再显示 $1 项（剩余 $2 项）'],
+    [/^\+(\d+) more \(Show all\)$/, '还有 $1 项（显示全部）'],
     [/^Connected (\d+) (mins?|hrs?) ago$/, m => `${m[1]} ${m[2][0] === 'h' ? '小时' : '分钟'}前连接`],
     [/^Imported (\d+) items? into Antigravity\.$/, '已将 $1 项内容导入 Antigravity。'],
     [/^Imported (\d+) cookies?(?: for (.+))? from Chrome (.+)\.$/, m => m[2] ? `已从 Chrome ${m[3]} 为 ${m[2]} 导入 ${m[1]} 个 Cookie。` : `已从 Chrome ${m[3]} 导入 ${m[1]} 个 Cookie。`],
     [/^Using (browser|computer)(?: · (.+?))?(?: \((\d+)s\))?(…)?$/, m => { const k = m[1] === 'browser' ? '正在使用浏览器' : '正在使用电脑'; const mid = m[2] ? ' · ' + m[2].replace(/\bThinking\b/g, '思考中') : ''; const sec = m[3] ? `（${m[3]} 秒）` : ''; return `${k}${mid}${sec}${m[4] || ''}`; }],
     [/^(File|Folder) "([^"]+)" (exceeds the 256 KiB per-file limit|exceeds the 100-file limit|must contain a SKILL\.md file at its root)\.$/, m => `${m[1] === 'File' ? '文件' : '文件夹'}「${m[2]}」${m[3].includes('256') ? '超过单文件 256 KiB 上限。' : (m[3].includes('100') ? '超过 100 个文件上限。' : '根目录必须包含 SKILL.md 文件。')}`],
-    [/^Configure global network secrets (and environment variables )?for your (.+) environments\.$/, m => `为你的${lookup(m[2])}环境配置全局网络密钥${m[1] ? '和环境变量' : ''}。`], [/^Delete (?:all|All) (.+) (?:data|Data\?)$/, m => `删除所有${lookup(m[1])}数据${m[0].endsWith('?') ? '？' : ''}`],
+    [/^Configure global network secrets (and environment variables )?for your (.+) environments\.$/, m => `为你的${lookup(m[2])}环境配置全局网络密钥${m[1] ? '和环境变量' : ''}。`],
+    [/^Delete (?:all|All) (.+) (?:data|Data\?)$/, m => `删除所有${lookup(m[1])}数据${m[0].endsWith('?') ? '？' : ''}`],
     [/^Install or enable the Google Drive plugin in Customizations to search files with @drive:/, '在自定义中安装或启用 Google Drive 插件，即可通过 @drive: 搜索文件或粘贴链接。'],
-    [/^(\(Preview & Quota Heavy\) )?Run a swarm: several agents working in parallel on one task/, m => `${m[1] ? '（预览版·较耗配额）' : ''}启动蜂群协作：多个智能体在各自工作区中并行处理同一任务。`], [/^Interactive guide to design and create a scheduled background automation\./, '交互式引导设计并创建后台定时自动化任务。'],
+    [/^(\(Preview & Quota Heavy\) )?Run a swarm: several agents working in parallel on one task/, m => `${m[1] ? '（预览版·较耗配额）' : ''}启动蜂群协作：多个智能体在各自工作区中并行处理同一任务。`],
+    [/^Interactive guide to design and create a scheduled background automation\./, '交互式引导设计并创建后台定时自动化任务。'],
   ];
 
   const pat1 = Object.create(null), patNum = [], patAny = [];
@@ -344,7 +486,60 @@
     if (r.top < 320) { p.style.bottom = 'auto'; p.style.top = Math.round(r.bottom + 8) + 'px'; } else { p.style.top = 'auto'; p.style.bottom = Math.round((window.innerHeight || 800) - r.top + 8) + 'px'; }
   };
   const stopRo = () => { try { hud.ro?.disconnect?.(); } catch {} hud.ro = null; if (hud.rRaf) { (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout)(hud.rRaf); hud.rRaf = 0; } };
-  const CSS = ':host{display:inline-flex;min-width:0;max-width:100%;overflow:hidden}.w{--fg:rgba(226,232,240,.78);--hfg:#f8fafc;--hbg:rgba(148,163,184,.12);--pbg:rgba(20,23,31,.96);--pfg:#e5e7eb;--pbd:rgba(255,255,255,.1);--cbg:rgba(255,255,255,.03);--abg:#f3f4f6;--afg:#111827;--c1:#3b82f6;--c2:rgba(96,165,250,.52);--c3:rgba(148,163,184,.58);position:relative;display:inline-flex;align-items:center;height:28px;min-width:0;max-width:100%;overflow:hidden;font-size:12px;line-height:16px;color:var(--agy-hud-fg,var(--fg))}.w.light{--fg:rgba(30,41,59,.75);--hfg:#0f172a;--hbg:rgba(15,23,42,.06);--pbg:rgba(255,255,255,.98);--pfg:#111827;--pbd:rgba(15,23,42,.11);--cbg:#f8fafc;--abg:#111827;--afg:#fff;--c1:#2563eb;--c2:#93c5fd;--c3:#cbd5e1}.chip{display:inline-flex;align-items:center;gap:5px;padding:0 7px;height:28px;flex:0 0 auto;border:none;outline:none;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}.chip:hover,.w.exp .chip{background:var(--hbg);color:var(--hfg)}.num{font-variant-numeric:tabular-nums}.md{opacity:.38;padding:0 1px}.dot{width:6px;height:6px;border-radius:50%;display:none;flex-shrink:0}.dot.live{display:inline-block;background:#3b82f6;box-shadow:0 0 0 2px rgba(59,130,246,.22);animation:p 1.4s ease-in-out infinite}@keyframes p{0%,100%{opacity:1}50%{opacity:.4}}.pop{display:none;position:fixed;width:340px;padding:10px 12px;border-radius:11px;background:var(--pbg);backdrop-filter:blur(18px);border:1px solid var(--pbd);box-shadow:0 12px 32px rgba(0,0,0,.35);z-index:2147483000;color:var(--pfg);font-family:inherit}.w.exp .pop{display:block}.hd,.row,.cap,.shd{display:flex;justify-content:space-between;align-items:center}.hd{gap:8px;margin-bottom:8px}.hl{min-width:0;font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hr,.cg{display:flex;align-items:center;gap:4px;flex-shrink:0}.seg{display:inline-flex;padding:1px;border-radius:999px;border:1px solid var(--pbd);background:var(--cbg)}.sb,.cb,.zt,.st-btn,.cmp{border:none;background:transparent;color:inherit;cursor:pointer;font:inherit}.sb{opacity:.68;border-radius:999px;padding:1px 6px;font-size:9.5px}.sb.on,.cb.on{opacity:1;background:var(--abg);color:var(--afg);font-weight:600}.zt{border:1px solid var(--pbd);border-radius:999px;padding:1px 7px;font-size:10px;opacity:.85}.zt.en{border-color:rgba(245,158,11,.45);color:#f59e0b;opacity:1}.tag{display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:2px 7px;border-radius:999px;background:var(--hbg);opacity:.8}.tag.live{background:rgba(59,130,246,.15);color:#60a5fa;opacity:1}.box{padding:8px 9px;border-radius:8px;background:var(--cbg);border:1px solid var(--pbd);margin-bottom:8px}.row{font-size:11px;margin-bottom:5px}.trk{display:flex;height:5px;border-radius:999px;background:var(--hbg);overflow:hidden;margin-bottom:6px;gap:1px}.trk i{height:100%}.s1{background:var(--c1)}.s2{background:var(--c2)}.s3{background:var(--c3)}.trk.warn .s1{background:#f59e0b}.trk.danger .s1{background:#ef4444}.leg{display:flex;flex-wrap:wrap;gap:9px;font-size:10px;opacity:.72;margin-bottom:6px}.leg i{width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:4px}.cap{font-size:10px;padding-top:5px;border-top:1px solid var(--pbd)}.cb{opacity:.72;border-radius:5px;padding:1.5px 5px;font-size:10px}.cb:hover,.st-btn:hover{opacity:1;background:var(--hbg)}.grid{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--pbd);border-radius:8px;overflow:hidden;margin-bottom:8px}.cell{padding:6px 8px;border-right:1px solid var(--pbd);border-bottom:1px solid var(--pbd)}.cell:nth-child(even){border-right:none}.cell:nth-child(n+3){border-bottom:none}.cell .k{font-size:9.5px;opacity:.58}.cell .v{font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums}.shd{font-size:10.5px;font-weight:600;opacity:.78;margin-bottom:3px}.sl{display:flex;flex-direction:column;gap:2px;font-size:10px;font-variant-numeric:tabular-nums}.sl.exp{max-height:240px;overflow-y:auto}.sr,.st-h{display:grid;grid-template-columns:44px 32px 44px 40px 34px 1fr;gap:4px;padding:2px 4px;align-items:center}.st-h{font-size:9px;opacity:.48;border-bottom:1px solid var(--pbd)}.sr:nth-child(odd){background:var(--cbg);border-radius:4px}.rt{text-align:right;position:relative;overflow:hidden}.rt i{position:absolute;left:0;top:1px;bottom:1px;background:var(--hbg);z-index:-1;border-radius:3px}.st-btn{width:100%;margin-top:4px;padding:3px;border:1px solid var(--pbd);border-radius:6px;background:var(--cbg);font-size:10px;opacity:.78}.warn{margin-top:8px;padding:6px 8px;border-radius:7px;background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.25);color:#f59e0b;font-size:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}.cmp{border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.18);border-radius:5px;padding:2px 7px;font-size:10px;font-weight:600}.empty{font-size:11px;opacity:.65;padding:8px 4px 2px;text-align:center}';
+  const CSS = `
+    :host{display:inline-flex;min-width:0;max-width:100%;overflow:hidden}
+    .w{--fg:rgba(226,232,240,.78);--hfg:#f8fafc;--hbg:rgba(148,163,184,.12);--pbg:rgba(20,23,31,.96);--pfg:#e5e7eb;--pbd:rgba(255,255,255,.1);--cbg:rgba(255,255,255,.03);--abg:#f3f4f6;--afg:#111827;--c1:#3b82f6;--c2:rgba(96,165,250,.52);--c3:rgba(148,163,184,.58);position:relative;display:inline-flex;align-items:center;height:28px;min-width:0;max-width:100%;overflow:hidden;font-size:12px;line-height:16px;color:var(--agy-hud-fg,var(--fg))}
+    .w.light{--fg:rgba(30,41,59,.75);--hfg:#0f172a;--hbg:rgba(15,23,42,.06);--pbg:rgba(255,255,255,.98);--pfg:#111827;--pbd:rgba(15,23,42,.11);--cbg:#f8fafc;--abg:#111827;--afg:#fff;--c1:#2563eb;--c2:#93c5fd;--c3:#cbd5e1}
+    .chip{display:inline-flex;align-items:center;gap:5px;padding:0 7px;height:28px;flex:0 0 auto;border:none;outline:none;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
+    .chip:hover,.w.exp .chip{background:var(--hbg);color:var(--hfg)}
+    .num{font-variant-numeric:tabular-nums}
+    .md{opacity:.38;padding:0 1px}
+    .dot{width:6px;height:6px;border-radius:50%;display:none;flex-shrink:0}
+    .dot.live{display:inline-block;background:#3b82f6;box-shadow:0 0 0 2px rgba(59,130,246,.22);animation:p 1.4s ease-in-out infinite}
+    @keyframes p{0%,100%{opacity:1}50%{opacity:.4}}
+    .pop{display:none;position:fixed;width:340px;padding:10px 12px;border-radius:11px;background:var(--pbg);backdrop-filter:blur(18px);border:1px solid var(--pbd);box-shadow:0 12px 32px rgba(0,0,0,.35);z-index:2147483000;color:var(--pfg);font-family:inherit}
+    .w.exp .pop{display:block}
+    .hd,.row,.cap,.shd{display:flex;justify-content:space-between;align-items:center}
+    .hd{gap:8px;margin-bottom:8px}
+    .hl{min-width:0;font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .hr,.cg{display:flex;align-items:center;gap:4px;flex-shrink:0}
+    .seg{display:inline-flex;padding:1px;border-radius:999px;border:1px solid var(--pbd);background:var(--cbg)}
+    .sb,.cb,.zt,.st-btn,.cmp{border:none;background:transparent;color:inherit;cursor:pointer;font:inherit}
+    .sb{opacity:.68;border-radius:999px;padding:1px 6px;font-size:9.5px}
+    .sb.on,.cb.on{opacity:1;background:var(--abg);color:var(--afg);font-weight:600}
+    .zt{border:1px solid var(--pbd);border-radius:999px;padding:1px 7px;font-size:10px;opacity:.85}
+    .zt.en{border-color:rgba(245,158,11,.45);color:#f59e0b;opacity:1}
+    .tag{display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:2px 7px;border-radius:999px;background:var(--hbg);opacity:.8}
+    .tag.live{background:rgba(59,130,246,.15);color:#60a5fa;opacity:1}
+    .box{padding:8px 9px;border-radius:8px;background:var(--cbg);border:1px solid var(--pbd);margin-bottom:8px}
+    .row{font-size:11px;margin-bottom:5px}
+    .trk{display:flex;height:5px;border-radius:999px;background:var(--hbg);overflow:hidden;margin-bottom:6px;gap:1px}
+    .trk i{height:100%}
+    .s1{background:var(--c1)}.s2{background:var(--c2)}.s3{background:var(--c3)}
+    .trk.warn .s1{background:#f59e0b}.trk.danger .s1{background:#ef4444}
+    .leg{display:flex;flex-wrap:wrap;gap:9px;font-size:10px;opacity:.72;margin-bottom:6px}
+    .leg i{width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:4px}
+    .cap{font-size:10px;padding-top:5px;border-top:1px solid var(--pbd)}
+    .cb{opacity:.72;border-radius:5px;padding:1.5px 5px;font-size:10px}
+    .cb:hover,.st-btn:hover{opacity:1;background:var(--hbg)}
+    .grid{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--pbd);border-radius:8px;overflow:hidden;margin-bottom:8px}
+    .cell{padding:6px 8px;border-right:1px solid var(--pbd);border-bottom:1px solid var(--pbd)}
+    .cell:nth-child(even){border-right:none}.cell:nth-child(n+3){border-bottom:none}
+    .cell .k{font-size:9.5px;opacity:.58}
+    .cell .v{font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums}
+    .shd{font-size:10.5px;font-weight:600;opacity:.78;margin-bottom:3px}
+    .sl{display:flex;flex-direction:column;gap:2px;font-size:10px;font-variant-numeric:tabular-nums}
+    .sl.exp{max-height:240px;overflow-y:auto}
+    .sr,.st-h{display:grid;grid-template-columns:44px 32px 44px 40px 34px 1fr;gap:4px;padding:2px 4px;align-items:center}
+    .st-h{font-size:9px;opacity:.48;border-bottom:1px solid var(--pbd)}
+    .sr:nth-child(odd){background:var(--cbg);border-radius:4px}
+    .rt{text-align:right;position:relative;overflow:hidden}
+    .rt i{position:absolute;left:0;top:1px;bottom:1px;background:var(--hbg);z-index:-1;border-radius:3px}
+    .st-btn{width:100%;margin-top:4px;padding:3px;border:1px solid var(--pbd);border-radius:6px;background:var(--cbg);font-size:10px;opacity:.78}
+    .warn{margin-top:8px;padding:6px 8px;border-radius:7px;background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.25);color:#f59e0b;font-size:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .cmp{border:1px solid rgba(245,158,11,.45);background:rgba(245,158,11,.18);border-radius:5px;padding:2px 7px;font-size:10px;font-weight:600}
+    .empty{font-size:11px;opacity:.65;padding:8px 4px 2px;text-align:center}
+  `;
 
   function ensureHud(skip) {
     if (hud.on && hud.host?.isConnected && hud.anc?.isConnected && hud.host.parentElement === hud.row && hud.row.contains(hud.anc)) { if (!skip) renderHud(); return; }
