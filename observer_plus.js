@@ -10,7 +10,7 @@
   window.__agy_zh_injected = true;
   if (!DICT || typeof DICT !== 'object') { window.__agy_zh_injected = false; return; }
 
-  const ENGINE_VERSION = '0.5.2', CFG = %%CFG%%, INIT_ZH = CFG.initZh !== false, INIT_HUD = CFG.initHud !== false;
+  const ENGINE_VERSION = '1.0.0', CFG = %%CFG%%, INIT_ZH = CFG.initZh !== false, INIT_HUD = CFG.initHud !== false;
   const LIMITS = CFG.limits || { rules: [], defaultLimit: 1000000, presets: [0, 1000000, 512000, 272000, 256000, 200000] };
   const dict = Object.setPrototypeOf(DICT, null), dictCount = CFG.count || 0;
   let dictLower = null;
@@ -48,25 +48,35 @@
     'Remove context from ': '移除上下文：$', 'The browser blocked the download of ': '浏览器已拦截 $ 的下载', 'Last used ': '上次使用：~', 'Saved Gemini API key ending in ': '已保存尾号为 $ 的 Gemini API 密钥',
     'Delete side question: ': '删除侧边问题：$', 'Edit comment: ': '编辑批注：$', 'Fix with Agent: ': '使用智能体修复：$', 'Add network secret: ': '添加网络密钥：$', 'Add environment variable: ': '添加环境变量：$',
     'Retry loading sign-in for ': '重试加载 $ 的登录', 'Back to modes, choose model for ': '返回模式列表，为 @ 选择模型',
+    'Error refreshing MCP servers: ': '刷新 MCP 服务器时出错：$', 'Upload error: ': '上传错误：$', 'Waiting for your input: ': '正在等待你的输入：$',
+    'Waiting on ': '正在等待 $', 'Connected to ': '已连接到 $', "Couldn't connect to ": '无法连接到 $', 'Select model with ': '按 $ 选择模型',
+    'Signed in: ': '已登录：$', 'Sign in to ': '登录 $',
     'Your plan: ': t => (s => s ? `你的套餐：${s} · 试用版` : `你的套餐：${t}`)(stripEnd(t, ' · Trial')),
     'Select model, current: ': t => (s => s ? `选择模型，当前：${s}（适用于 /btw 及本轮之后发送的消息）` : `选择模型，当前：${t}`)(stripEnd(t, '. Applies to /btw and messages sent after this turn')),
     'Model: ': t => (s => s ? `模型：${s}（适用于 /btw 及本轮之后发送的消息）` : (notSent(t) ? `模型：${t}` : null))(stripEnd(t, '. Applies to /btw and messages sent after this turn')),
     'Mode: ': t => notSent(t) ? `模式：${lookup(t)}` : null,
     'Media (': t => (s => s && `媒体 (${s})`)(stripEnd(t, ')')), 'Ran command: ': t => ((t.startsWith('`') && t.endsWith('`')) || /\(`[^`]+`\)$/.test(t)) ? `已运行命令：${t}` : null,
     'Snoozed "': t => t.endsWith('"') && t.length > 1 ? `已延后「${t.slice(0, -1)}」` : null,
+    'Created automation "': t => t.endsWith('".') && t.length > 2 ? `已创建自动化任务「${t.slice(0, -2)}」。` : null,
     'Creating ': t => (t.endsWith('…') || t.endsWith('...')) ? `正在创建 ${t.replace(/(?:…|\.\.\.)$/, '')}…` : null,
     'Updated ': t => /^\d+:\d+$/.test(t) ? '更新于 ' + t : null, 'Comment (': t => /^\d+\)$/.test(t) ? '批注 (' + t : null, 'See all (': t => /^\d+\)$/.test(t) ? '查看全部 (' + t : null,
+    'Show more (': t => /^\d+\)$/.test(t) ? '显示更多 (' + t : null, 'Show submitted (': t => /^\d+\)$/.test(t) ? '显示已提交 (' + t : null,
+    'Show in Sidebar (': t => /^\d+\/\d+\)$/.test(t) ? '在侧边栏显示 (' + t : null, 'Add (': t => /^\d+\)$/.test(t) ? '添加 (' + t : null,
+    'Unpair ': t => /^.+ \([^)]+\)$/.test(t) ? `取消配对 ${t}` : null,
     'Task "': t => /^[^"]+"$/.test(t) ? `任务「${t.slice(0, -1)}」` : null, 'Start Best-of-': t => /^\d+$/.test(t) ? '开始 Best-of-' + t : null,
     'Nothing is running on port ': t => /^\d+$/.test(t) ? `端口 ${t} 上没有运行中的服务` : null,
     'Your quota for ': t => {
-      const m = /^(.+) (?:(has been reached|will reset on (.+))\. Switch to another available model to continue|(has been reached)|resets (.+))\.$/.exec(t);
-      return !m ? null : (m[3] ? `你的 ${m[1]} 配额将于 ${m[3]} 重置，请切换至其他可用模型继续。` : (m[2] ? `你的 ${m[1]} 配额已用尽，请切换至其他可用模型继续。` : (m[4] ? `你的 ${m[1]} 配额已用尽。` : `你的 ${m[1]} 配额将在 ${trDur(m[5])} 后重置。`)));
+      const m = /^(.+) (?:(has been reached|will reset on (.+))\. Switch to another available model to continue|(has been reached)|resets (?:(at|on) )?(.+))\.$/.exec(t);
+      if (!m) return null;
+      const subj = m[1] === 'this model' ? '此模型的配额' : `你的 ${m[1]} 配额`;
+      return m[3] ? `${subj}将于 ${m[3]} 重置，请切换至其他可用模型继续。` : (m[2] ? `${subj}已用尽，请切换至其他可用模型继续。` : (m[4] ? `${subj}已用尽。` : (m[5] ? `${subj}将于 ${m[6]} 重置。` : `${subj}将在 ${trDur(m[6])} 后重置。`)));
     },
   };
   for (const [k, suf, tpl] of [
     ['Search for "', '" in the Marketplace', '在插件市场中搜索「$」'], ['Reset ', ' to default', '将 @ 重置为默认'],
     ['Changes take effect after restarting ', '.', '重启 $ 后更改生效。'], ["Your plan's baseline quota will refresh on ", '.', '你的套餐基础配额将于 $ 刷新。'],
     ['Controls permissions for ', ' conversations.', '控制@对话的权限。'], ['Configure what the agent can do in local and ', ' conversations.', '配置智能体在本地和@对话中可执行的操作。'],
+    ['Configure remote control, network secrets, environment variables, and runtime settings for your local and ', ' environments.', '为你的本地和@环境配置远程控制、网络密钥、环境变量及运行时设置。'],
     ['Recording shortcut for ', '. Press keys to bind, Enter to save, Escape to cancel.', '正在为「@」录制快捷键。按下按键以绑定，按 Enter 保存，按 Escape 取消。'], ['Switch environment (', ')', '切换环境（@）'],
     ['Permanently delete your ', ' conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.', '永久删除你的@对话、项目、定时任务、已连接插件和设置。桌面应用和你的 Google 账号中的数据不受影响。'],
   ]) PREF[k] = t => { const s = stripEnd(t, suf); return s ? tpl.replace(/[$@]/, o => o === '@' ? lookup(s) : s) : null; };
@@ -80,6 +90,10 @@
     comment: '$ 条批注', comments: '$ 条批注', 'hidden host': '$ 个隐藏主机', 'hidden hosts': '$ 个隐藏主机',
     'MCP server failed to start': '$ 个 MCP 服务器启动失败', 'MCP servers failed to start': '$ 个 MCP 服务器启动失败',
     Draft: '$ 份草稿', Drafts: '$ 份草稿', 'File With Changes': '$ 个已更改文件', 'Files With Changes': '$ 个已更改文件', 'models selected': '已选择 $ 个模型',
+    'item selected': '已选择 $ 项', 'items selected': '已选择 $ 项', 'tool excluded': '已排除 $ 个工具', 'tools excluded': '已排除 $ 个工具',
+    image: '$ 张图片', images: '$ 张图片', cookie: '$ 个 Cookie', cookies: '$ 个 Cookie', 'lines added': '新增 $ 行', 'lines removed': '移除 $ 行',
+    'banked reset available': '$ 次储备重置可用', 'banked resets available': '$ 次储备重置可用',
+    'project invitation': '$ 个项目邀请', 'project invitations': '$ 个项目邀请', 'new team agent': '$ 个新团队智能体', 'new team agents': '$ 个新团队智能体',
   });
   const VERB = { Thought: '思考了', Thinking: '正在思考', Worked: '工作了', Running: '已运行' }, NO_KIND = { plugins: '插件', apps: '应用', 'MCP servers': 'MCP 服务器' };
   const PATTERNS = [
@@ -112,7 +126,14 @@
     [/^This ([^\s]+) overrides your global permission settings\.$/, '此@1覆盖了你的全局权限设置。'], [/^Downloads, (\d+)% complete$/, '下载中，已完成 $1%'], [/^Message queued\. (\d+) messages? in queue\.$/, '消息已排队，队列中共有 $1 条消息。'], [/^Marked (\d+) conversations? as read$/, '已将 $1 个对话标记为已读'],
     [/^Sort and filter conversations \((\d+) active\)$/, '排序和筛选对话（已启用 $1 项）'], [/^Zoom (\d+)%, reset to fit$/, '缩放 $1%，重置为适应窗口'], [/^(Today|Yesterday) (\d+:\d+(?:\s*[AP]M)?)$/, m => `${m[1] === 'Today' ? '今天' : '昨天'} ${m[2]}`],
     [/^(No cookies found|Could not import cookies) for (.+)(\.)?$/, m => m[1][0] === 'N' ? `未在 Chrome 中找到 ${m[2].replace(/ in Chrome$/, '')} 的 Cookie。` : `无法导入 ${m[2]} 的 Cookie。`],
-    [/^You have (\d+) conversations? in progress\. Updating will cancel them and you'll need to manually restart them\.$/, '当前有 $1 个对话正在进行中。更新将取消这些对话，之后需手动重启。'],
+    [/^You have (a|\d+) conversations? in progress\. Updating will (?:cancel them and you'll need to manually restart them|interrupt (?:it|them), and (?:it|they) will automatically resume once the update completes)\.$/, m => { const n = m[1] === 'a' ? '1' : m[1]; return m[0].includes('automatically resume') ? `当前有 ${n} 个对话正在进行中。更新将中断${n === '1' ? '该' : '这些'}对话，并在更新完成后自动恢复。` : `当前有 ${n} 个对话正在进行中。更新将取消这些对话，之后需手动重启。`; }],
+    [/^Message pending\. (\d+) messages? pending\. Waiting for agent to stop\.$/, '消息待发送。共有 $1 条待发送消息，正在等待智能体停止。'],
+    [/^Updated (\d+) plugins?$/, '已更新 $1 个插件'], [/^Updated (.+); paused to review changes$/, '已更新「$1」；已暂停以供审查更改'],
+    [/^Stop (\d+) selected$/, '停止所选的 $1 项'], [/^Show (\d+) more \((\d+) remaining\)$/, '再显示 $1 项（剩余 $2 项）'], [/^\+(\d+) more \(Show all\)$/, '还有 $1 项（显示全部）'],
+    [/^Connected (\d+) (mins?|hrs?) ago$/, m => `${m[1]} ${m[2][0] === 'h' ? '小时' : '分钟'}前连接`],
+    [/^Imported (\d+) items? into Antigravity\.$/, '已将 $1 项内容导入 Antigravity。'],
+    [/^Imported (\d+) cookies?(?: for (.+))? from Chrome (.+)\.$/, m => m[2] ? `已从 Chrome ${m[3]} 为 ${m[2]} 导入 ${m[1]} 个 Cookie。` : `已从 Chrome ${m[3]} 导入 ${m[1]} 个 Cookie。`],
+    [/^Using (browser|computer)(?: · (.+?))?(?: \((\d+)s\))?(…)?$/, m => { const k = m[1] === 'browser' ? '正在使用浏览器' : '正在使用电脑'; const mid = m[2] ? ' · ' + m[2].replace(/\bThinking\b/g, '思考中') : ''; const sec = m[3] ? `（${m[3]} 秒）` : ''; return `${k}${mid}${sec}${m[4] || ''}`; }],
     [/^(File|Folder) "([^"]+)" (exceeds the 256 KiB per-file limit|exceeds the 100-file limit|must contain a SKILL\.md file at its root)\.$/, m => `${m[1] === 'File' ? '文件' : '文件夹'}「${m[2]}」${m[3].includes('256') ? '超过单文件 256 KiB 上限。' : (m[3].includes('100') ? '超过 100 个文件上限。' : '根目录必须包含 SKILL.md 文件。')}`],
     [/^Configure global network secrets (and environment variables )?for your (.+) environments\.$/, m => `为你的${lookup(m[2])}环境配置全局网络密钥${m[1] ? '和环境变量' : ''}。`], [/^Delete (?:all|All) (.+) (?:data|Data\?)$/, m => `删除所有${lookup(m[1])}数据${m[0].endsWith('?') ? '？' : ''}`],
     [/^Install or enable the Google Drive plugin in Customizations to search files with @drive:/, '在自定义中安装或启用 Google Drive 插件，即可通过 @drive: 搜索文件或粘贴链接。'],
@@ -275,7 +296,7 @@
   const fTok = n => (n == null || !Number.isFinite(+n)) ? '-' : (+n >= 1e6 ? (+n / 1e6).toFixed(+n % 1e6 ? 2 : 0) + 'M' : (+n >= 1e3 ? (+n / 1e3).toFixed(1) + 'K' : String(Math.round(+n))));
   const fNum = n => (n == null || !Number.isFinite(+n)) ? '-' : String(Math.round(+n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const hud = { on: INIT_HUD, host: null, wrap: null, e: null, pl: null, rid: undefined, exp: false, sExp: false, cap: 0, cw: 0, sty: 'full', anc: null, row: null, bar: null, ro: null, obsW: 0, mode: '', fitSig: '', rRaf: 0, sT: null, dT: null, lens: new WeakMap(), winT0: 0, winTok: 0, lastAt: 0, ema: null, live: null, wk: false, pk: '', ls: [], op: null, or: null };
-  const ROUTE_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i, PERM_RE = /while the agent is running|智能体运行期间/i, MODEL_RE = /^(Select model|Select a model|Change model|Model Selection|Model:|选择模型|切换模型|模型：)/i;
+  const ROUTE_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i, PERM_RE = /while the agent is running|智能体(?:运行期间|正在运行时)/i, MODEL_RE = /^(Select model|Select a model|Change model|Model Selection|Model:|选择模型|切换模型|模型：)/i;
   const parseCtxW = s => { const m = /^\s*(\d+(?:\.\d+)?)\s*([kKmM])?\s*$/.exec(String(s || '')); if (!m) return 0; const n = +m[1] * (m[2] ? (m[2].toLowerCase() === 'm' ? 1e6 : 1e3) : 1); return Number.isFinite(n) && n >= 10000 && n <= 1e8 ? Math.round(n) : 0; };
   const SKIP_HUD = '#__agy_metrics_host,aside,nav,[role="dialog"],[role="menu"],[role="listbox"],[data-sidebar-row-id]';
   const clrStream = () => { hud.winT0 = hud.winTok = hud.lastAt = 0; hud.live = hud.ema = null; hud.wk = false; };

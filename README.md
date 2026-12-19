@@ -1,4 +1,4 @@
-# Antigravity 实时汉化工具 v0.5.2（适配 Antigravity 2.40.0）
+# Antigravity 实时汉化工具 v1.0.0（适配 Antigravity 2.42.0）
 
 轻量、安全、非侵入式的 Antigravity 界面实时汉化方案。不修改 Antigravity 任何安装文件，纯本地运行，仅通过本机 `127.0.0.1` CDP 调试接口注入 DOM 翻译脚本。
 
@@ -8,7 +8,7 @@
 
 ## 快速安装（macOS）
 
-> **环境要求**：macOS、Antigravity 2.34+（当前已适配至 **2.40.0**）、Python 3.8+（系统自带 `/usr/bin/python3` 即可，纯标准库实现，**无需任何 `pip` 或 `npm` 依赖**）。
+> **环境要求**：macOS、Antigravity 2.34+（当前已适配至 **2.42.0**）、Python 3.8+（系统自带 `/usr/bin/python3` 即可，纯标准库实现，**无需任何 `pip` 或 `npm` 依赖**）。
 
 ### 1. 获取项目代码
 
@@ -42,7 +42,7 @@ bash deploy_to_launchagent.sh
 
 - **非侵入式实时汉化**
   - 不修改 `/Applications/Antigravity.app` 任何文件，升级客户端无需重新打补丁。
-  - 内置 **3500+ 条**适配 Antigravity 2.40.0 的精选词典，支持空白归一化、大小写兜底、高频前缀与计数后缀直配、首字符索引动态正则、短语逐词翻译及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
+  - 内置 **4800+ 条**适配 Antigravity 2.42.0 的精选词典，支持空白归一化、大小写兜底、高频前缀与计数后缀直配、首字符索引动态正则、短语逐词翻译及 React 属性变更（`placeholder` / `title` / `aria-label` / `data-tooltip`）自动重译；模型名称与思考档位（`Minimal` / `Low` / `Medium` / `High` / `Extra High` / `xHigh` / `Max`）默认保持英文原样。
   - 严格防误翻：纯 JS DOM 游标子树剪枝 + 祖先链保护，彻底跳过代码块、输入框、SVG、路径与 URL，对短词与纯小写斜杠命令启用防拆句保护，严格杜绝中英混杂。
 - **轻量化与低系统占用**
   - **前端极速低开销**：采用 `Object.setPrototypeOf(DICT, null)` `O(1)` 零循环抗原型污染建表、惰性 `dictLower`、高频前缀与计数后缀直配表、首字符分桶无 ReDoS 动态正则及有界 `Map` 缓存；单一可中断游标队列（单帧 `12ms` 预算）+ 原生 `querySelectorAll` 精准属性提取，路由与可见性事件驱动彻底消除定时轮询，流式测速采用零数组分配双变量滑动累加器。
@@ -203,7 +203,7 @@ antigravity-zh-live/
 ├── uninstall.sh                    # 一键完整卸载脚本（支持 --keep-dict 保留词典备份）
 ├── run_observer_plus.py            # 后台注入守护进程（kqueue 事件驱动、持久 WS、签名短路、O(1) 增量解析与日志轮转）
 ├── observer_plus.js                # DOM 翻译引擎与 Shadow DOM 上下文/Token 小组件
-├── dict.json                       # 汉化词典（适配 Antigravity 2.40.0，3500+ 条）
+├── dict.json                       # 汉化词典（适配 Antigravity 2.42.0，4800+ 条）
 ├── doctor.py                       # 只读健康诊断工具（同时提供 MiniWS 与页面过滤供注入器复用）
 ├── check_project.py                # 词典质量、版本一致性、安全边界、增量解析与 JS 注入包回归自检工具
 ├── .gitignore                      # Git 忽略规则（排除系统临时文件、运行状态与日志）
@@ -229,6 +229,12 @@ antigravity-zh-live/
 ## 更新日志
 
 > 本更新日志仅保留 **v0.4.0 及以后** 的引擎与程序变更记录（不含词典增量更新）；更早的历史版本可在 [Releases](https://github.com/bamurengh/antigravity-zh-live/releases) 中查看。
+
+### v1.0.0（2026-12-19）
+
+- **1.0.0 正式版发布：完整适配 Antigravity 2.42.0 动态模板与官方中文兼容（`observer_plus.js`）**：
+  - 扩展前端动态规则，全面支持 2.41/2.42 新增的电脑/浏览器使用状态（`Using browser / computer`）、配额具体重置时间点（`resets at/on` 与 `this model`）、升级自动恢复中断提示、本地与远程环境运行时设置说明、自动化任务创建、插件更新与选中项计数、远程配对取消、连接与导入统计、消息待发送排队等动态句式，并在 `check_project.py` 中补齐对应自动化回归用例。
+  - 扩展 `PERM_RE` 运行态正则以兼容官方内置简体中文权限按钮文案，确保后续切换至官方内置中文后，底部上下文与 Token 速度小组件仍能稳定运行并准确感知智能体工作状态。
 
 ### v0.5.2（2026-12-14）
 
